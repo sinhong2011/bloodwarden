@@ -19,6 +19,7 @@ pub fn options(logo: Bitmap) -> Options {
 pub struct Palette {
     pub floating: bool,
     focused: bool,
+    focus_requested: bool,
     shortcuts: bool,
     query: String,
     selected: usize,
@@ -54,6 +55,11 @@ impl Cwarden {
         if let Some(panel) = &mut self.palette
             && panel.floating
         {
+            // The tray owner is on another thread. Ask for focus once the
+            // palette itself has a native window, never on subsequent redraws.
+            if !std::mem::replace(&mut panel.focus_requested, true) && !ui.window_focused() {
+                ui.focus_window();
+            }
             if ui.window_focused() {
                 panel.focused = true;
                 let input = ui.input();
