@@ -1,4 +1,4 @@
-# Cwarden 0.7.0 與 Triwarden 的功能對照
+# Cwarden 0.8.0 與 Triwarden 的功能對照
 
 比對基準為 [Triwarden 83941f4](https://github.com/sinhong2011/triwarden/tree/83941f481300ac3255f3e7d95d5ced5351a3d4f9)。下表以使用者操作分類，列出已找到的差異。尚未逐項完成互通測試。表內 Swift 檔名對應上游 App/Sources、CLI 或 Packages/VaultCore/Sources。
 
@@ -11,11 +11,11 @@
 | 同步 | 遠端背景輪詢、手動同步、本機變更偵測和草稿衝突處理 | WebSocket 即時通知和細粒度同步 | LiveSync、SyncBatch |
 | 附件 | KeePass 和 Bitwarden 增刪、更名及匯出 | 遠端原位替換、組織寫入 | AttachmentFiles |
 | 搜尋 | 多詞模糊搜尋、類型、資料夾、組織、附件、OTP、Passkey、健檢，面板跨分頁 | 持久篩選標籤、自動完成、主清單跨帳號合併 | VaultSearch、SearchFilters、QuickSearch |
-| 命令面板 | 全域浮窗、視窗內面板、項目跳轉和欄位複製、保留草稿 | 依前景視窗排序、選擇定位、以查詢建立項目、全部設定入口 | CommandPalette、PaletteSearch、PaletteSettings |
-| 快捷鍵和系統匣 | 自訂面板、顯示、鎖定、產生密碼快捷鍵、工作列選單 | 快速填入鍵、系統匣內的項目和即時 OTP 清單 | KeyboardShortcutsView、MenuBarExtraView |
-| 鍵盤自動輸入 | 網站在授權後可以從欄位選帳號 | 前景應用程式、視窗標題規則、終端機、SSH 連線、自動提交 | AutoType、ForegroundContext、WindowTitleRules |
+| 命令面板 | 全域浮窗、視窗內面板、項目跳轉和欄位複製、保留草稿、前景帳號排序和直接填入 | 選擇定位、以查詢建立項目、全部設定入口 | CommandPalette、PaletteSearch、PaletteSettings |
+| 快捷鍵和系統匣 | 自訂面板、填入、顯示、鎖定、產生密碼快捷鍵、工作列選單 | 系統匣內的項目和即時 OTP 清單 | KeyboardShortcutsView、MenuBarExtraView |
+| 鍵盤自動輸入 | Win32 和 WinForms 遮罩欄位、依前景程式或選用標題排序、單欄和雙欄填入 | 自繪欄位、完整標題規則與動作序列、終端機、SSH 連線、自動提交 | AutoType、ForegroundContext、WindowTitleRules |
 | 網站比對 | HTTPS 來源及埠號，頁面和選取憑證綁定 | 等價網域、可配置的基礎網域、主機、精確、前綴、規則和永不比對 | DomainRules、URIMatch、EquivalentDomainsView |
-| 瀏覽器 | Chrome、Edge 欄位清單、桌面填入、儲存及更新確認 | Firefox 及其他瀏覽器、全庫綁定網站、註冊建議、填入後複製 OTP、分步登入 | BrowserExtension、LoginSaveDecision、BrowserLoginPrefill |
+| 瀏覽器 | Chrome、Edge 欄位清單、浮動面板選帳號、工具列填入、儲存及更新確認 | Firefox 及其他瀏覽器、全庫綁定網站、註冊建議、填入後複製 OTP、分步登入 | BrowserExtension、LoginSaveDecision、BrowserLoginPrefill |
 | Passkey 和 OTP | 擴充套件單次啟用、Windows Hello、ES256、KPEX、TOTP | Windows 系統供應者、條件式 UI、QR 掃描、帳戶無密碼登入 | AutoFill、Passkey、OTPViews、QRScanner |
 | 產生器 | 密碼、EFF 片語、PIN、帳號、加號別名、自有網域、記憶體內最近複製 | SSH 金鑰生成、跨重啟的加密歷程 | GeneratorView、PasswordGenerator、GeneratorHistory |
 | 健檢 | 短密碼、重用、HTTP 網址 | 洩漏查詢、兩步驟網站清單、引導更換及重用清理 | Watchtower、PwnedPasswords |

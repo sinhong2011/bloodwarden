@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod api;
 mod attachments;
+mod autotype;
 mod background;
 mod bridge;
 mod cache;
@@ -632,7 +633,7 @@ impl App for Cwarden {
             && !self.tab_list
             && self.palette.is_none()
             && self.last.elapsed() < self.desktop.time.idle();
-        if let Err(e) = self.bridge.update(
+        match self.bridge.update(
             app,
             accept,
             self.connection.as_ref().map(|c| &c.vault),
@@ -640,7 +641,17 @@ impl App for Cwarden {
                 .as_ref()
                 .is_some_and(|c| !c.session.offline()),
         ) {
-            self.error = e.to_string();
+            Ok(Some(request)) => {
+                self.open_palette();
+                if let Some(panel) = self.palette.as_mut() {
+                    panel.context = Some(palette::Context::Request(Box::new(request)));
+                    panel.fill_only = true;
+                    panel.floating = true;
+                    app.open_window(palette::window(), palette::options(self.logo.clone()));
+                }
+            }
+            Ok(None) => {}
+            Err(e) => self.error = e.to_string(),
         }
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -1008,6 +1019,21 @@ mod tests {
             h.app.connection.as_ref().unwrap().vault.items[0].get("password"),
             "fixture-2"
         );
+        let (req, rx) = bridge::Request::example_fill();
+        h.app.open_palette();
+        let panel = h.app.palette.as_mut().unwrap();
+        panel.context = Some(palette::Context::Request(Box::new(req)));
+        panel.fill_only = true;
+        let selected = h.app.browser.selected;
+        h.frame();
+        h.frame();
+        snapshot(&h, "autofill");
+        h.key(cpui::Key::Enter);
+        h.frame();
+        assert!(h.app.palette.is_none());
+        assert_eq!(h.app.browser.selected, selected);
+        let response: serde_json::Value = serde_json::from_slice(&rx.try_recv()?)?;
+        assert_eq!(response["password"], "fixture-2");
         Ok(())
     }
     #[test]

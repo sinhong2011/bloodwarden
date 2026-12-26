@@ -8,7 +8,7 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 
 ## 命令面板、系統匣與 CLI
 
-- 從其他應用程式按 **Ctrl+Alt+Shift+K**，或從系統匣選「命令面板」。獨立面板可搜尋所有已解鎖分頁的項目。使用 ↑ ↓ 選取，Enter 開啟，Esc 關閉。按 Ctrl+Enter 複製帳號、Alt+Enter 複製密碼、Ctrl+Shift+Enter 複製驗證碼。主視窗隱藏時，複製不會叫出主視窗。鎖定時不列出保險庫內容。編輯時保留草稿並限制動作。等候瀏覽器或 Windows Hello 確認時請先完成操作。
+- 從其他應用程式按 **Ctrl+Alt+Shift+K**，或從系統匣選「命令面板」。獨立面板可搜尋所有已解鎖分頁的項目。在一般模式下使用 ↑ ↓ 選取，Enter 開啟，Esc 關閉。按 Ctrl+Enter 複製帳號、Alt+Enter 複製密碼、Ctrl+Shift+Enter 複製驗證碼。主視窗隱藏時，複製不會叫出主視窗。鎖定時不列出保險庫內容。編輯時保留草稿並限制動作。等候瀏覽器或 Windows Hello 確認時請先完成操作。
 - 視窗內按 Ctrl+K 或點標題列的放大鏡。輸入「全域快捷鍵」或「Global shortcuts」即可自訂，未登入也能使用。亦可在設定頁選擇組合，每一列按「套用」儲存。顯示視窗、鎖定全部與複製新密碼的全域鍵預設停用。程式須保持執行，組合已被其他程式占用時會保留原設定。
 - Ctrl+H 隱藏視窗，按系統匣圖示叫回。右鍵可同步、鎖定或結束。設定可選「關閉視窗時隱藏到系統匣」，預設關閉。隱藏後仍會自動鎖定。要立即鎖定請按 Ctrl+L。
 - 將 cw.exe 和 Cwarden.exe 保留在同一目錄。用 `./cw.exe open` 啟動，或用 `./cw.exe open "D:\Vaults\Example.kdbx"` 在桌面開啟本機檔案。解鎖仍在視窗內完成。其他指令連線到同一路徑的執行個體。
@@ -20,6 +20,14 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 | `cw sync`、`cw lock` | 要求同步目前保險庫、鎖定所有分頁 |
 | `cw generate` | 離線產生密碼。可指定 `--length 32` 或改用 `--passphrase`、`--username`、`--pin`。輸出會留在終端機畫面和紀錄中。 |
 | `cw help`、`cw version` | 指令說明和版本 |
+
+## 從前景視窗自動填入
+
+1. 解鎖保險庫後，點選其他程式的登入欄位，按 **Ctrl+Alt+Shift+F**。小面板只列登入帳號。用 ↑ ↓ 選擇，核對面板上的程式路徑或 HTTPS 來源，再按 Enter 或點選帳號。Esc 取消。即使只有一個符合項目也會等你選擇。
+2. **Ctrl+Alt+Shift+K** 在可識別的登入欄位也能直接選帳號。符合的帳號會排在命令前面，也能輸入文字搜尋。認明「自動填入」及底部的「Enter 填入」。未辨識到欄位時 K 維持一般命令面板的開啟和複製操作。兩組全域鍵都可在「全域快捷鍵」改鍵或停用。
+3. Windows 原生程式支援標準 Win32 或 WinForms 的單行文字欄，下一個 Tab 順序須為遮罩密碼欄。焦點在帳號時，Enter 填兩欄，Ctrl+Enter 只填帳號，Alt+Enter 只填密碼。焦點在密碼時，Enter 只填密碼。填入不使用剪貼簿，不送出表單。切換視窗、欄位失效或超過 30 秒後需重新叫出面板。不支援終端機、自繪欄位和任意按鍵序列。
+4. 原生程式依執行檔名稱與登入項目名稱、網站主機比對，搜尋範圍包括已解鎖的其他分頁。可在「全域快捷鍵」勾選「依視窗標題推薦帳號」，預設關閉。此時標題含項目名稱也會提高排序。一般文字自訂欄位 `autotype` 可填 `off` 取消該項目的標題推薦，或用 `@{name} => password` 這類規則。只取箭頭左邊的文字、`{name}` 和 `{username}` 來排序，不會執行右邊的指令。名稱或標題無法證明程式身分，請核對實際路徑。
+5. Chrome 和 Edge 需載入同版擴充套件。在已授權的 HTTPS 網站，點登入欄位或按 Alt+↓，等下拉清單出現後再按全域鍵。面板僅列目前保險庫符合該來源的帳號。選取後擴充套件須在 3 秒內回到同一份文件和表單取用一次。瀏覽器不使用標題比對，也不模擬鍵盤輸入。未授權網站可點擴充套件工具列按鈕，在小面板選帳號。
 
 ## 分頁與視窗
 
@@ -120,6 +128,8 @@ node --test tests/worker.test.cjs
 ```
 
 最後一項會連接本機 Kiri，使用 Triwarden 的種子帳號。可透過環境變數 `TRIWARDEN_DEV_PASSWORD` 覆蓋開發密碼。測試建立帶隨機識別碼的專用項目並清除它們。CPUI 測試在無視窗環境模擬操作。另可安裝 Playwright 與 Chromium，建立 .build 目錄，在 PowerShell 設定 `$env:CWARDEN_INTEROP_TEST=1` 後執行 `cargo test --release --locked webauthn_roundtrip` 和 `node tests/passkey-browser.cjs`，以合成公開註冊及簽署資料驗證瀏覽器回應。
+
+要實測原生填入，請在 PowerShell 7.4 以上執行 `./tests/build-autotype.ps1`，再執行 `./tests/autotype-windows.ps1`。請先確定全域填入鍵沒有被其他執行個體占用。依視窗提示選 Example，關閉表單即清除測試保險庫。
 
 安裝 Playwright 與 Edge 後可執行 `node tests/fields-browser.cjs` 檢查欄位流程。此測試使用合成資料與模擬的桌面回覆。若要額外實測 Passkey，請將已啟用瀏覽器連線的 Cwarden 切到可寫入的**測試保險庫**，再執行 `node tests/edge-live.cjs`。此測試會新增一筆隨機測試 Passkey，需在桌面確認兩次並完成 Windows Hello。Edge 使用獨立設定檔及預授權的模擬網站，請勿使用正式資料。
 

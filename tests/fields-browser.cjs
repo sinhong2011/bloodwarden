@@ -17,6 +17,13 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
     const worker=path.join(ext,"worker.js");
     fs.writeFileSync(worker,fs.readFileSync(worker,"utf8").replaceAll("com.cwarden.bridge","com.cwarden.trial"));
   }
+  if(!live){
+    // Headless Chromium has no native foreground switch. Invoke the focus handler
+    // in the isolated extension world, with the same DOM and message checks.
+    const fields=path.join(ext,"fields.js");
+    fs.writeFileSync(fields,fs.readFileSync(fields,"utf8").replace("let current=null;",
+      "let current=null; globalThis.resumeTest=()=>current?.resume();"));
+  }
   const ctx=await chromium.launchPersistentContext("",{channel:browser,headless:true,viewport:{width:700,height:480},ignoreDefaultArgs:["--disable-extensions"],
     args:browser==="chrome"?["--enable-unsafe-extension-debugging"]:["--disable-extensions-except="+ext,"--load-extension="+ext]});
   try{
@@ -100,9 +107,26 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
     await sw.evaluate(()=>release());
     await page.waitForTimeout(200);
     assert.equal(await page.inputValue("#pass"),"");
+    await sw.evaluate(()=>{globalThis.hold=false});
+    await page.reload();
+    await page.click("#name");await page.waitForTimeout(350);
+    const resume=()=>sw.evaluate(async url=>{
+      const tab=(await chrome.tabs.query({active:true})).find(t=>t.url===url);
+      await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>globalThis.resumeTest()});
+    },page.url());
+    await resume();
+    assert.equal(await page.inputValue("#name"),user);
+    assert.equal(await page.inputValue("#pass"),"fixture-2");
+    assert.equal(await sw.evaluate(()=>requests.at(-1).inline.action),"resume");
+    await page.reload();
+    await page.click("#name");await page.waitForTimeout(350);
+    await page.evaluate(()=>document.querySelector("form").action="https://other.test");
+    await resume();
+    assert.equal(await page.inputValue("#pass"),"");
+    assert.equal(await count(),5);
     await sw.evaluate(async url=>revokeSites([site(url).pattern]),page.url());
     await page.reload();
-    await submit("revoked");assert.equal(await count(),4);
-    console.log("PASS: inline, save, change, confirm mismatch, script, form action swap, and revocation");
+    await submit("revoked");assert.equal(await count(),5);
+    console.log("PASS: inline, palette resume, save, change, confirm mismatch, script, form action swap, and revocation");
   }finally{await ctx.close();}
 })().catch(error=>{console.error(error.message);process.exitCode=1}).finally(()=>fs.rmSync(ext,{recursive:true,force:true}));

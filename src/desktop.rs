@@ -15,6 +15,7 @@ pub enum Command {
     Sync,
     Palette,
     GlobalPalette,
+    GlobalFill,
     Sleep,
     Generate,
     Status,
@@ -192,17 +193,22 @@ impl Cwarden {
                 app.show_window(Window::MAIN);
                 app.focus_window(Window::MAIN);
             }
-            Command::GlobalPalette | Command::Palette => {
+            Command::GlobalPalette | Command::GlobalFill | Command::Palette => {
                 if !self.idle() {
                     return "error: busy".into();
                 }
-                if cmd == Command::GlobalPalette && self.floating() {
+                if cmd != Command::Palette && self.floating() {
                     self.palette = None;
                     app.close_window(palette::window());
                 } else {
+                    let context = (cmd != Command::Palette)
+                        .then(|| self.fill_context())
+                        .flatten();
                     self.open_palette();
                     if let Some(p) = &mut self.palette {
                         p.floating = true;
+                        p.fill_only = cmd == Command::GlobalFill;
+                        p.context = context;
                     }
                     app.open_window(palette::window(), palette::options(self.logo.clone()));
                 }

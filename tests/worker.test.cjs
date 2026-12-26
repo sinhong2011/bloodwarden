@@ -164,10 +164,15 @@ test("field permissions and messaging stay on the selected HTTPS site",async()=>
   assert.equal(list.password,undefined);
   assert.deepEqual(Object.keys(list.rows[0]).sort(),["favorite","title","token","username"]);
   await assert.rejects(context.fieldRequest({kind:"pick",token:"invalid"},sender));
+  const resume={kind:"resume",token:list.rows[0].token};
+  await assert.rejects(context.fieldRequest({...resume,token:"bad"},sender));
+  await assert.rejects(context.fieldRequest(resume,{...sender,frameId:1}));
+  assert.equal((await context.fieldRequest(resume,sender)).password,"fixture");
   const result=await context.fieldRequest({kind:"save",password:"fixture",username:"a"},sender);
   assert.equal(result.pending,true);assert.equal(result.password,undefined);
   await context.siteAccess(tab,false);
   assert.equal(scripts.size,0);
   await assert.rejects(fill());
-  assert.equal(requests,3);
+  await assert.rejects(context.fieldRequest(resume,sender));
+  assert.equal(requests,4);
 });

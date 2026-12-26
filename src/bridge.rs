@@ -67,6 +67,7 @@ const LIMIT: usize = 65536;
 type Reply = Zeroizing<Vec<u8>>;
 pub(crate) mod control;
 mod picker;
+pub use picker::Site;
 use picker::{Inline, Picker};
 pub struct Request {
     inline: Option<Inline>,
@@ -91,6 +92,14 @@ impl Request {
             until: Instant::now() + Duration::from_secs(88),
             reply: mpsc::sync_channel(1).0,
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn example_fill() -> (Self, Receiver<Reply>) {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let mut req = Self::example_save("");
+        req.save = None;
+        req.reply = reply;
+        (req, rx)
     }
     #[cfg(test)]
     pub(crate) fn example_passkey() -> Self {
@@ -266,7 +275,7 @@ fn send(output: &mut impl Write, data: &[u8]) -> Result<()> {
     output.flush()?;
     Ok(())
 }
-fn process_path(pid: u32) -> Result<PathBuf> {
+pub(crate) fn process_path(pid: u32) -> Result<PathBuf> {
     let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     ensure!(!p.is_null(), "unknown peer");
     let p = unsafe { OwnedHandle::from_raw_handle(p) };
@@ -463,7 +472,7 @@ impl Bridge {
         accept: bool,
         vault: Option<&Arc<Vault>>,
         writable: bool,
-    ) -> Result<()> {
+    ) -> Result<Option<Request>> {
         if !self.started {
             self.start(app.waker())?;
         }
@@ -476,13 +485,17 @@ impl Bridge {
             let ready = accept && self.request.is_none();
             if r.inline.is_some() {
                 // Listing and redeeming a choice must never raise the desktop window.
-                return self.picker.answer(&r, vault, ready);
+                self.picker.answer(&r, vault, ready)?;
+                return Ok(None);
             }
             if !ready
                 || (r.save.is_some() && !writable)
                 || !vault.is_some_and(|v| r.needs_prompt(v))
             {
-                return Ok(());
+                return Ok(None);
+            }
+            if r.save.is_none() && r.passkey.is_none() {
+                return Ok(Some(r));
             }
             // A save is now held only by the desktop and survives a page navigation.
             // Acknowledge receipt, never send a password in response to a save.
@@ -495,7 +508,7 @@ impl Bridge {
             app.show_window(cpui::Window::MAIN);
             app.focus_window(cpui::Window::MAIN);
         }
-        Ok(())
+        Ok(None)
     }
 }
 

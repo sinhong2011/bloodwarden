@@ -1,13 +1,74 @@
 //! Short-lived, one-use choices. No item UUID or secret leaves the vault during list.
 use super::*;
+use crate::autotype::Window;
+
+pub struct Site {
+    pub origin: String,
+    window: Window,
+    expires: Instant,
+    nonce: Uuid,
+    pub items: std::collections::HashSet<Uuid>,
+}
+impl Site {
+    pub fn expired(&self) -> bool {
+        Instant::now() >= self.expires
+    }
+}
+
+impl Bridge {
+    pub fn site(&self, window: Window, vault: &Arc<Vault>) -> Option<Site> {
+        if !self.enabled {
+            return None;
+        }
+        let offer = self
+            .picker
+            .0
+            .iter()
+            .rev()
+            .find(|o| o.window.as_ref() == Some(&window))?;
+        if offer.expires <= Instant::now() || !offer.vault.ptr_eq(&Arc::downgrade(vault)) {
+            return None;
+        }
+        Some(Site {
+            window,
+            origin: offer.origin.clone(),
+            expires: offer.expires,
+            nonce: offer.tokens.first()?.0,
+            items: offer.tokens.iter().map(|(_, id)| *id).collect(),
+        })
+    }
+    pub fn choose(&mut self, site: &Site, id: Uuid, vault: &Arc<Vault>) -> bool {
+        let Some(offer) = self
+            .picker
+            .0
+            .iter_mut()
+            .find(|o| o.tokens.first().is_some_and(|t| t.0 == site.nonce))
+        else {
+            return false;
+        };
+        if !self.enabled
+            || site.expired()
+            || !offer.vault.ptr_eq(&Arc::downgrade(vault))
+            || !site.items.contains(&id)
+            || !site.window.restore()
+        {
+            return false;
+        }
+        offer.selection = Some((id, Instant::now() + Duration::from_secs(3)));
+        true
+    }
+}
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Inline {
     List { document: Uuid },
     Pick { document: Uuid, token: Uuid },
+    Resume { document: Uuid, token: Uuid },
 }
 struct Offer {
+    window: Option<Window>,
+    selection: Option<(Uuid, Instant)>,
     document: Uuid,
     origin: String,
     vault: Weak<Vault>,
@@ -22,6 +83,15 @@ impl Picker {
         req: &Request,
         vault: Option<&Arc<Vault>>,
         ready: bool,
+    ) -> Result<()> {
+        self.answer_at(req, vault, ready, Window::foreground())
+    }
+    fn answer_at(
+        &mut self,
+        req: &Request,
+        vault: Option<&Arc<Vault>>,
+        ready: bool,
+        foreground: Option<Window>,
     ) -> Result<()> {
         let now = Instant::now();
         self.0
@@ -42,7 +112,10 @@ impl Picker {
         }
         match req.inline.as_ref().context("無效的選擇")? {
             Inline::List { document } => {
-                self.0.retain(|o| o.document != *document);
+                let window = foreground.filter(Window::browser);
+                self.0.retain(|o| {
+                    o.document != *document && (window.is_none() || o.window != window)
+                });
                 if self.0.len() >= 8 {
                     self.0.remove(0);
                 }
@@ -72,6 +145,8 @@ impl Picker {
                 }
                 if !tokens.is_empty() {
                     self.0.push(Offer {
+                        window,
+                        selection: None,
                         document: *document,
                         origin: req.origin.clone(),
                         vault: Arc::downgrade(vault),
@@ -82,6 +157,27 @@ impl Picker {
                 send(
                     json!({"origin":req.origin,"status":"ok","more":items.len()>rows.len(),"rows":rows}),
                 )
+            }
+            Inline::Resume { document, token } => {
+                let Some(index) = self.0.iter().position(|o| {
+                    o.document == *document
+                        && o.origin == req.origin
+                        && o.tokens.first().is_some_and(|t| t.0 == *token)
+                        && o.selection.is_some()
+                }) else {
+                    return status("expired");
+                };
+                let offer = self.0.remove(index);
+                let (id, until) = offer.selection.context("missing selection")?;
+                if now < until
+                    && offer.window.is_some()
+                    && offer.window == foreground
+                    && offer.vault.ptr_eq(&Arc::downgrade(vault))
+                    && let Some(item) = vault.get(id).filter(|i| req.matches(i))
+                {
+                    return req.approve(item);
+                }
+                status("expired")
             }
             Inline::Pick { document, token } => {
                 let Some(index) = self
@@ -129,8 +225,55 @@ mod tests {
             until: Instant::now() + Duration::from_secs(2),
             reply: tx,
         };
-        p.answer(&req, v, ready).unwrap();
+        p.answer_at(&req, v, ready, Some(Window::fixture(1)))
+            .unwrap();
         serde_json::from_slice(&rx.try_recv().unwrap()).unwrap()
+    }
+    #[test]
+    fn palette_selection_requires_same_offer_document_and_foreground_once() {
+        let mut p = Picker::default();
+        let mut v = Vault::default();
+        let origin = "https://login.example.org";
+        for name in ["first", "selected"] {
+            let mut item = Item::new();
+            item.id = Uuid::new_v4();
+            item.sites.push((origin.into(), None));
+            item.data.insert("password", name.into());
+            v.items.push(item);
+        }
+        let v = Arc::new(v);
+        let document = Uuid::new_v4();
+        let list = |p: &mut Picker| {
+            let rows = request(p, Some(&v), origin, Inline::List { document }, true);
+            serde_json::from_value::<Uuid>(rows["rows"][0]["token"].clone()).unwrap()
+        };
+        let resume = |p: &mut Picker, document, token| {
+            request(
+                p,
+                Some(&v),
+                origin,
+                Inline::Resume { document, token },
+                true,
+            )
+        };
+        let token = list(&mut p);
+        assert_eq!(resume(&mut p, document, token)["status"], "expired");
+        let selection = Some((v.items[1].id, Instant::now() + Duration::from_secs(3)));
+        p.0[0].selection = selection;
+        assert_eq!(resume(&mut p, Uuid::new_v4(), token)["status"], "expired");
+        assert_eq!(
+            resume(&mut p, document, Uuid::new_v4())["status"],
+            "expired"
+        );
+        assert_eq!(resume(&mut p, document, token)["password"], "selected");
+        assert_eq!(resume(&mut p, document, token)["status"], "expired");
+        let token = list(&mut p);
+        p.0[0].selection = selection;
+        p.0[0].window = Some(Window::fixture(2));
+        assert_eq!(resume(&mut p, document, token)["status"], "expired");
+        let token = list(&mut p);
+        p.0[0].selection = Some((v.items[1].id, Instant::now()));
+        assert_eq!(resume(&mut p, document, token)["status"], "expired");
     }
     #[test]
     fn choices_are_bound_to_document_vault_and_origin() {

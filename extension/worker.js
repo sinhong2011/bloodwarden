@@ -291,7 +291,7 @@ async function fieldRequest(message,sender) {
       {origin,save:{username,password,change:change===true}});
     return {pending:reply?.pending===true};
   }
-  if (!["list","pick","fill"].includes(message.kind)) throw Error();
+  if (!["list","pick","resume","fill"].includes(message.kind)) throw Error();
   const current=async()=>{
     const tab=await chrome.tabs.get(sender.tab.id);
     return tab.active && tab.url===sender.url && await enabled();
@@ -300,7 +300,7 @@ async function fieldRequest(message,sender) {
   const request={origin};
   if (message.kind!=="fill") {
     request.inline={action:message.kind,document:sender.documentId};
-    if (message.kind==="pick") {
+    if (message.kind==="pick" || message.kind==="resume") {
       if (!/^[a-f0-9-]{36}$/i.test(message.token)) throw Error();
       request.inline.token=message.token;
     }
@@ -320,7 +320,7 @@ async function fieldRequest(message,sender) {
 if (chrome.runtime.onMessage) {
   chrome.permissions.onRemoved.addListener(({origins})=>{if(origins) revokeSites(origins).catch(()=>{});});
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
-    if (!["fill","save","list","pick"].includes(message?.kind)) return;
+    if (!["fill","save","list","pick","resume"].includes(message?.kind)) return;
     fieldRequest(message,sender).then(reply,()=>reply(null));
     return true;
   });

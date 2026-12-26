@@ -475,6 +475,26 @@ pub fn tr(value: &str) -> &str {
         "閒置鎖定" => "Auto-lock",
         "清除剪貼簿" => "Clear clipboard",
         "電腦進入睡眠時鎖定所有保險庫" => "Lock all vaults on sleep",
+        "自動填入" => "Autofill",
+        "依視窗標題推薦帳號（不含瀏覽器）" => {
+            "Suggest logins by window title (except browsers)"
+        }
+        "搜尋登入帳號" => "Search logins",
+        "填入中止，請回到原欄位再試一次。" => {
+            "Fill stopped. Return to the original field and try again."
+        }
+        "已逾時，請回到登入欄位再按快捷鍵。" => {
+            "Expired. Return to the login field and use the shortcut again."
+        }
+        "請先解鎖保險庫" => "Unlock the vault first",
+        "請先點選登入欄位，瀏覽器需啟用網站填入。" => {
+            "Select a login field first. In browsers, enable fill for this site."
+        }
+        "Enter 填入密碼" => "Enter to fill password",
+        "Enter 填入" => "Enter to fill",
+        "只填帳號" => "Username only",
+        "只填密碼" => "Password only",
+        "Esc 關閉" => "Esc to close",
         _ => value,
     }
 }

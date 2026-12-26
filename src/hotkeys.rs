@@ -3,12 +3,19 @@ use crate::{desktop::Command, lang::tr, tray::Tray};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use winreg::RegKey;
 
-pub const ACTIONS: [&str; 4] = ["命令面板", "顯示 Cwarden", "鎖定所有保險庫", "複製新密碼"];
-const VALUES: [&str; 4] = [
+pub const ACTIONS: [&str; 5] = [
+    "命令面板",
+    "顯示 Cwarden",
+    "鎖定所有保險庫",
+    "複製新密碼",
+    "自動填入",
+];
+const VALUES: [&str; ACTIONS.len()] = [
     "PaletteHotkey",
     "ShowHotkey",
     "LockHotkey",
     "GenerateHotkey",
+    "AutoFillHotkey",
 ];
 const MODS: [(u32, &str); 6] = [
     (MOD_CONTROL | MOD_ALT | MOD_SHIFT, "Ctrl+Alt+Shift"),
@@ -24,6 +31,7 @@ pub fn action(index: usize) -> Command {
         Command::Show,
         Command::Lock,
         Command::Generate,
+        Command::GlobalFill,
     ][index]
         .clone()
 }
@@ -32,7 +40,7 @@ pub struct Combo {
     pub mods: u32,
     pub key: u16,
 }
-const DEFAULTS: [Combo; 4] = [
+const DEFAULTS: [Combo; ACTIONS.len()] = [
     Combo {
         mods: MODS[0].0,
         key: VK_K,
@@ -40,6 +48,10 @@ const DEFAULTS: [Combo; 4] = [
     Combo { mods: 0, key: VK_W },
     Combo { mods: 0, key: VK_L },
     Combo { mods: 0, key: VK_G },
+    Combo {
+        mods: MODS[0].0,
+        key: VK_F,
+    },
 ];
 impl Combo {
     pub fn packed(self) -> u32 {
@@ -75,21 +87,24 @@ fn key_label(k: u16) -> String {
     }
 }
 pub struct Bindings {
-    pub active: [Option<Combo>; 4],
-    draft: [Combo; 4],
+    pub active: [Option<Combo>; ACTIONS.len()],
+    draft: [Combo; ACTIONS.len()],
+    pub titles: bool,
     message: Option<(usize, &'static str)>,
 }
 impl Default for Bindings {
     fn default() -> Self {
         Self {
-            active: [None; 4],
+            active: [None; ACTIONS.len()],
             draft: DEFAULTS,
+            titles: false,
             message: None,
         }
     }
 }
 impl Bindings {
     pub fn load(&mut self, key: &RegKey) {
+        self.titles = key.get_value::<u32, _>("MatchWindowTitle").unwrap_or(0) == 1;
         for (i, name) in VALUES.iter().enumerate() {
             if let Ok(n) = key.get_value::<u32, _>(name)
                 && let Some(combo) = Combo::unpack(n)
@@ -195,6 +210,17 @@ impl Bindings {
                 }
             });
         }
+        let before = self.titles;
+        ui.checkbox(&mut self.titles, tr("依視窗標題推薦帳號（不含瀏覽器）"));
+        if before != self.titles
+            && RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+                .create_subkey(r"Software\Cwarden")
+                .and_then(|(k, _)| k.set_value("MatchWindowTitle", &u32::from(self.titles)))
+                .is_err()
+        {
+            self.titles = before;
+            ui.toast(tr("無法儲存快捷鍵設定。")).danger();
+        }
         ui.text(tr("在任何應用程式中使用。選好組合後按該列的「套用」。"))
             .w_fill()
             .text_sm()
@@ -207,6 +233,8 @@ mod tests {
     #[test]
     fn shortcut_choices() {
         assert_eq!(DEFAULTS[0].label(), "Ctrl+Alt+Shift+K");
+        assert_eq!(DEFAULTS[4].label(), "Ctrl+Alt+Shift+F");
+        assert!(action(4) == Command::GlobalFill);
         for (mods, _) in MODS {
             for key in keys() {
                 let c = Combo { mods, key };

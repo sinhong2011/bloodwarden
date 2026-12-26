@@ -1,5 +1,29 @@
 use super::*;
-use crate::lang::tr;
+use crate::{
+    autotype::{Native, Part},
+    lang::tr,
+};
+pub enum Context {
+    App(Native),
+    Browser(bridge::Site),
+    Request(Box<bridge::Request>),
+}
+impl Context {
+    fn label(&self) -> String {
+        match self {
+            Self::App(app) => app.label(),
+            Self::Browser(site) => site.origin.clone(),
+            Self::Request(req) => req.origin.clone(),
+        }
+    }
+    fn expired(&self) -> bool {
+        match self {
+            Self::App(app) => app.expired(),
+            Self::Browser(site) => site.expired(),
+            Self::Request(req) => Instant::now() >= req.until,
+        }
+    }
+}
 use cpui::{IconName as I, Key};
 pub fn window() -> cpui::Window {
     cpui::Window::named("command-palette")
@@ -18,6 +42,9 @@ pub fn options(logo: Bitmap) -> Options {
 #[derive(Default)]
 pub struct Palette {
     pub floating: bool,
+    pub fill_only: bool,
+    pub context: Option<Context>,
+    failed: bool,
     focused: bool,
     focus_requested: bool,
     shortcuts: bool,
@@ -28,6 +55,7 @@ pub struct Palette {
 enum Target {
     Page(Page),
     Item(usize, Uuid),
+    Fill(usize, Uuid, Part),
     Copy(usize, Uuid, &'static str),
     Resume,
     Shortcuts,
@@ -95,7 +123,63 @@ impl Cwarden {
             self.epoch += 1;
         }
     }
-    fn options(&self, q: &str) -> Vec<Row> {
+    pub fn fill_context(&self) -> Option<Context> {
+        if self.browser.editing() || self.locked {
+            return None;
+        }
+        let window = autotype::Window::foreground()?;
+        if window.browser() {
+            self.bridge
+                .site(window, &self.connection.as_ref()?.vault)
+                .map(Context::Browser)
+        } else {
+            window.native(self.desktop.keys.titles).map(Context::App)
+        }
+    }
+    fn can_fill_from(&self, index: usize) -> bool {
+        if !self.idle() || self.browser.editing() || self.locked {
+            return false;
+        }
+        let (watch, c) = if index == self.index {
+            (&self.watch, self.connection.as_ref())
+        } else if let Some(tab) = self.tabs.get(index - usize::from(index > self.index)) {
+            if tab.locked
+                || tab.browser.editing()
+                || tab
+                    .last
+                    .is_some_and(|last| last.elapsed() >= self.desktop.time.idle())
+            {
+                return false;
+            }
+            (&tab.watch, tab.connection.as_ref())
+        } else {
+            return false;
+        };
+        !watch.stale && c.is_some_and(|c| c.vault.local || !c.session.offline())
+    }
+    fn fill(&mut self, context: &Context, index: usize, id: Uuid, part: Part) -> bool {
+        if !self.can_fill_from(index) || context.expired() {
+            return false;
+        }
+        let Some(item) = self.palette_item(index, id).filter(|i| i.kind == 1) else {
+            return false;
+        };
+        match context {
+            Context::App(app) => app.fill(item, part),
+            Context::Request(req) => {
+                index == self.index && part == Part::Login && req.approve(item).is_ok()
+            }
+            Context::Browser(site) => {
+                index == self.index
+                    && part == Part::Login
+                    && self
+                        .connection
+                        .as_ref()
+                        .is_some_and(|c| self.bridge.choose(site, id, &c.vault))
+            }
+        }
+    }
+    fn options(&self, q: &str, panel: &Palette) -> Vec<Row> {
         let mut rows = vec![];
         let mut add = |title: &str, keys: &str, icon, target| {
             let label = tr(title);
@@ -163,13 +247,48 @@ impl Cwarden {
         if self.desktop.tray.is_some() {
             add("隱藏到系統匣", "Ctrl+H", I::Minus, Target::Hide);
         }
-        if !editing && !q.is_empty() && self.connection.is_some() {
+        if panel.fill_only {
+            rows.clear();
+            if panel.context.is_none() {
+                return rows;
+            }
+        }
+        if !editing && (!q.is_empty() || panel.context.is_some()) && self.connection.is_some() {
             let query = Browser {
                 search: q.into(),
                 ..Default::default()
             };
             let mut collect = |idx: usize, c: &Connection, account: &str| {
-                for (score, i) in query.ranked(&c.vault) {
+                if panel.context.is_some() && !self.can_fill_from(idx) {
+                    return;
+                }
+                for (mut score, i) in query.ranked(&c.vault) {
+                    let target = if let Some(ctx) = &panel.context {
+                        if i.kind != 1 || i.get("password").is_empty() {
+                            continue;
+                        }
+                        let rank = match ctx {
+                            Context::Browser(site)
+                                if idx == self.index && site.items.contains(&i.id) =>
+                            {
+                                5
+                            }
+                            Context::Request(req) if idx == self.index && req.matches(i) => 5,
+                            Context::Browser(_) | Context::Request(_) => continue,
+                            Context::App(app) => app.rank(i),
+                        };
+                        if rank == 0 && q.is_empty() && !panel.fill_only {
+                            continue;
+                        }
+                        score = score.saturating_add(if q.is_empty() {
+                            rank * 100 + u32::from(i.favorite)
+                        } else {
+                            rank
+                        });
+                        Target::Fill(idx, i.id, Part::Login)
+                    } else {
+                        Target::Item(idx, i.id)
+                    };
                     let user = i.get("username");
                     let detail = if self.tabs.is_empty() {
                         user.into()
@@ -179,8 +298,12 @@ impl Cwarden {
                     rows.push(Row {
                         title: i.name.clone(),
                         detail,
-                        icon: I::FileText,
-                        target: Target::Item(idx, i.id),
+                        icon: if panel.context.is_some() {
+                            I::Key
+                        } else {
+                            I::FileText
+                        },
+                        target,
                         score,
                     });
                 }
@@ -223,8 +346,8 @@ impl Cwarden {
         }
         if state.shortcuts {
             let mut done = false;
-            if state.floating && (ui.window_size().1 - 536.).abs() > 1. {
-                ui.set_window_size(615, 536);
+            if state.floating && (ui.window_size().1 - 622.).abs() > 1. {
+                ui.set_window_size(615, 622);
             }
             let surface = ui.theme().surface;
             ui.column().fill().items_center().children(|ui| {
@@ -267,6 +390,11 @@ impl Cwarden {
             return;
         }
         let mut chosen = None;
+        let filling = state.fill_only || state.context.is_some();
+        let expired = state.context.as_ref().is_some_and(Context::expired);
+        if filling {
+            ui.request_repaint_after(Duration::from_secs(1));
+        }
         let t = ui.theme();
         ui.column().fill().items_center().children(|ui| {
             if !state.floating {
@@ -318,7 +446,7 @@ impl Cwarden {
                             ui.icon(I::Search).size(16).text_color(t.muted_foreground);
                             ui.text_input(&mut state.query)
                                 .unframed()
-                                .placeholder(tr("搜尋命令或項目"))
+                                .placeholder(tr(if state.fill_only{"搜尋登入帳號"}else{"搜尋命令或項目"}))
                                 .aria_label(tr("命令面板"))
                                 .w_fill()
                                 .large()
@@ -329,9 +457,20 @@ impl Cwarden {
                     if search.changed() {
                         state.selected = 0;
                     }
-                    let rows = self.options(state.query.trim());
+                    if filling {
+                        let label=if state.failed{tr("填入中止，請回到原欄位再試一次。").to_string()}
+                            else if expired{tr("已逾時，請回到登入欄位再按快捷鍵。").to_string()}
+                            else if self.connection.is_none(){tr("請先解鎖保險庫").to_string()}
+                            else if let Some(ctx)=&state.context {ctx.label()}
+                            else{tr("請先點選登入欄位，瀏覽器需啟用網站填入。").to_string()};
+                        ui.row().w_fill().px(10).gap(9).items_center().h(28).children(|ui|{
+                            ui.text(tr("自動填入")).text_sm().text_color(t.ring);
+                            ui.text(&label).text_sm().muted().w_fill().truncate().tooltip(&label);
+                        });
+                    }
+                    let rows = if expired || state.failed {vec![]}else{self.options(state.query.trim(),&state)};
                     if state.floating {
-                        let height = (94 + 37 * rows.len().clamp(1, 8)) as f32;
+                        let height = (94 + if filling{31}else{0} + 37 * rows.len().clamp(1, 8)) as f32;
                         if (ui.window_size().1 - height).abs() > 1. {
                             ui.set_window_size(614, height);
                         }
@@ -352,7 +491,7 @@ impl Cwarden {
                     if enter && copy.is_none() {
                         chosen = rows.get(state.selected).map(|r| r.target.clone());
                     }
-                    if rows.is_empty() {
+                    if rows.is_empty() && (!filling || (state.context.is_some() && !expired && !state.failed)) {
                         ui.text(tr("沒有符合的項目")).muted();
                     }
                     let start = state.selected.saturating_sub(7);
@@ -395,7 +534,19 @@ impl Cwarden {
                         .gap(6)
                         .w_fill()
                         .children(|ui| {
-                            if let Some(Target::Item(index, id)) =
+                            if let Some(Target::Fill(index,id,_))=rows.get(state.selected).map(|r|&r.target) {
+                                let password_only=matches!(&state.context,Some(Context::App(app)) if app.password_only());
+                                ui.text(tr(if password_only{"Enter 填入密碼"}else{"Enter 填入"})).text_sm().muted();
+                                if matches!(state.context,Some(Context::App(_))) && !password_only {
+                                    for (field,key,label,part) in [
+                                        ("username","Ctrl+Enter","只填帳號",Part::Username),
+                                        ("password","Alt+Enter","只填密碼",Part::Password)]{
+                                        if ui.button(tr(label)).small().ghost().tooltip(key).clicked() || copy==Some(field) {
+                                            chosen=Some(Target::Fill(*index,*id,part));
+                                        }
+                                    }
+                                }
+                            }else if let Some(Target::Item(index, id)) =
                                 rows.get(state.selected).map(|r| &r.target)
                                 && let Some(item) = self.palette_item(*index, *id)
                             {
@@ -414,7 +565,7 @@ impl Cwarden {
                                     }
                                 }
                             } else {
-                                ui.text(tr("↑↓ 選擇     Enter 執行     Esc 關閉"))
+                                ui.text(tr(if rows.is_empty(){"Esc 關閉"}else{"↑↓ 選擇     Enter 執行     Esc 關閉"}))
                                     .muted()
                                     .text_sm();
                             }
@@ -460,6 +611,16 @@ impl Cwarden {
             Target::Shortcuts => {
                 state.shortcuts = true;
                 self.palette = Some(state);
+            }
+            Target::Fill(index, id, part) => {
+                if !state
+                    .context
+                    .as_ref()
+                    .is_some_and(|ctx| self.fill(ctx, index, id, part))
+                {
+                    state.failed = true;
+                    self.palette = Some(state);
+                }
             }
             Target::Copy(index, id, field) => {
                 if let Some(item) = self.palette_item(index, id) {

@@ -20,7 +20,7 @@ thread_local! {
 const REBIND: u32 = WM_APP + 2;
 type BindingRequest = (usize, Combo);
 thread_local! {
-    static BINDINGS:RefCell<[Option<(i32,Combo)>;4]>=const{RefCell::new([None;4])};
+    static BINDINGS:RefCell<[Option<(i32,Combo)>;hotkeys::ACTIONS.len()]>=const{RefCell::new([None;hotkeys::ACTIONS.len()])};
     static REQUEST:RefCell<Option<mpsc::Receiver<BindingRequest>>>=const{RefCell::new(None)};
 }
 // Register on the owner thread. Alternate IDs so a conflict cannot lose the old combination.
@@ -187,7 +187,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 pub struct Tray(usize, mpsc::Sender<BindingRequest>);
 impl Tray {
     pub fn bind(&self, index: usize, combo: Combo) -> bool {
-        if index >= 4 || self.1.send((index, combo)).is_err() {
+        if index >= hotkeys::ACTIONS.len() || self.1.send((index, combo)).is_err() {
             return false;
         }
         unsafe { SendMessageW(self.0 as HWND, REBIND, 0, 0) != 0 }

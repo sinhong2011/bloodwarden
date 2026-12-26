@@ -220,6 +220,9 @@
         failed(answer?.status);
         state.timer=setTimeout(collapse,5000);return;
       }
+      apply(answer,seq);
+    }
+    function apply(answer,seq){
       const set=(el,value)=>{
         edited.delete(el);
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,value);
@@ -230,6 +233,16 @@
       if(valid() && seq===epoch && (!name || !answer.username || name.value===answer.username))set(password,answer.password);
       hide();
     }
+    // Only the same visible login form can redeem a selection from the floating
+    // palette. Never request a new list or reopen the desktop on window focus.
+    state.resume=async()=>{
+      if(!choices.length || card.hidden || pending || !valid() || document.activeElement!==input)return;
+      const seq=epoch,oldName=name?.value,oldPassword=password.value;
+      const answer=await chrome.runtime.sendMessage({kind:"resume",token:choices[0].token}).catch(()=>null);
+      if(!answer?.password || seq!==epoch || !valid() || !document.hasFocus() || document.activeElement!==input ||
+          oldName!==name?.value || oldPassword!==password.value)return;
+      apply(answer,seq);
+    };
     root.addEventListener("pointerdown",e=>{if(e.target.closest("button"))e.preventDefault();});
     fallback.onclick=e=>{if(e.isTrusted)select(null);};
     key.onclick=e=>{if(e.isTrusted){if(card.hidden)open();else collapse();}};
@@ -271,6 +284,9 @@
     if(!e.isTrusted)return;
     current?.handle(e);
     if(!e.defaultPrevented && e.key==="Enter" && e.target.form)attempted(e.target.form);
+  });
+  on(window,"focus",e=>{
+    if(e.isTrusted && e.target===window)current?.resume();
   });
   on(window,"scroll",()=>current?.place());
   on(window,"resize",()=>current?.place());
