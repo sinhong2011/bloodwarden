@@ -3,13 +3,18 @@ use crate::lang::tr;
 use cpui::{IconName as I, Key};
 #[derive(Default)]
 pub struct Palette {
+    pub was_hidden: bool,
+    shortcuts: bool,
     query: String,
     selected: usize,
 }
 #[derive(Clone)]
 enum Target {
     Page(Page),
-    Item(Uuid),
+    Item(usize, Uuid),
+    Resume,
+    Shortcuts,
+    Generate,
     Sync,
     Lock,
     Add,
@@ -27,7 +32,7 @@ struct Row {
 }
 impl Cwarden {
     pub fn open_palette(&mut self) {
-        if self.can_switch() {
+        if self.idle() {
             self.tab_list = false;
             self.browser.reveal = false;
             self.palette = Some(Palette::default());
@@ -52,7 +57,10 @@ impl Cwarden {
                 });
             }
         };
-        if let Some(c) = &self.connection {
+        let editing = self.browser.editing();
+        if editing {
+            add("繼續編輯", "Esc", I::FileText, Target::Resume);
+        } else if let Some(c) = &self.connection {
             if !c.session.offline() && !self.watch.stale {
                 add("新增項目", "Ctrl+N", I::Plus, Target::Add);
             }
@@ -68,27 +76,55 @@ impl Cwarden {
             add("設定", "", I::Gear, Target::Page(Page::Integrations));
             add("鎖定所有保險庫", "Ctrl+L", I::Lock, Target::Lock);
         }
-        if self.connection.is_some() || self.locked {
+        if !editing && (self.connection.is_some() || self.locked) {
             add("開啟另一個保險庫", "Ctrl+T", I::Plus, Target::Tab);
         }
-        add("所有保險庫", "Ctrl+1–9", I::Layers, Target::Tabs);
+        if !editing {
+            add("所有保險庫", "Ctrl+1–9", I::Layers, Target::Tabs);
+        }
+        add(
+            "全域快捷鍵",
+            &self.desktop.keys.active[0]
+                .map(|k| k.label())
+                .unwrap_or_default(),
+            I::Gear,
+            Target::Shortcuts,
+        );
+        add("複製新密碼", "", I::Shuffle, Target::Generate);
         add("語言", "English / 繁中", I::Globe, Target::Language);
         if self.desktop.tray.is_some() {
             add("隱藏到系統匣", "Ctrl+H", I::Minus, Target::Hide);
         }
-        if !q.is_empty()
-            && let Some(c) = &self.connection
-        {
-            for i in c.vault.items.iter().filter(|i| !i.deleted && !i.archived) {
-                let user = i.get("username");
-                if let Some(score) = fuzzy::rank(q, &i.name, user) {
+        if !editing && !q.is_empty() && self.connection.is_some() {
+            let query = Browser {
+                search: q.into(),
+                ..Default::default()
+            };
+            let mut collect = |idx: usize, c: &Connection, account: &str| {
+                for (score, i) in query.ranked(&c.vault) {
+                    let user = i.get("username");
+                    let detail = if self.tabs.is_empty() {
+                        user.into()
+                    } else {
+                        format!("{} · {}", account, user)
+                    };
                     rows.push(Row {
                         title: i.name.clone(),
-                        detail: user.into(),
+                        detail,
                         icon: I::FileText,
-                        target: Target::Item(i.id),
+                        target: Target::Item(idx, i.id),
                         score,
                     });
+                }
+            };
+            if let Some(c) = &self.connection {
+                collect(self.index, c, &self.email);
+            }
+            for (i, tab) in self.tabs.iter().enumerate() {
+                if let Some(c) = &tab.connection
+                    && !tab.locked
+                {
+                    collect(i + usize::from(i >= self.index), c, &tab.email);
                 }
             }
         }
@@ -98,7 +134,50 @@ impl Cwarden {
     pub fn command_menu(&mut self, ui: &mut Ui<'_>) {
         let mut state = self.palette.take().unwrap();
         if ui.key_pressed(Key::Escape) {
+            if state.was_hidden {
+                ui.hide_window();
+            }
             self.epoch += 1;
+            return;
+        }
+        if state.shortcuts {
+            let mut done = false;
+            let surface = ui.theme().surface;
+            ui.column().fill().items_center().children(|ui| {
+                ui.row().h(55);
+                ui.column()
+                    .w(615)
+                    .gap(10)
+                    .p(18)
+                    .rounded(8)
+                    .bg(surface)
+                    .children(|ui| {
+                        self.desktop.keys.settings(ui, self.desktop.tray.as_ref());
+                        ui.separator();
+                        for (name, key) in [
+                            ("命令面板", "Ctrl+K"),
+                            ("鎖定所有保險庫", "Ctrl+L"),
+                            ("隱藏到系統匣", "Ctrl+H"),
+                            ("搜尋保險庫", "Ctrl+F"),
+                            ("新增項目", "Ctrl+N"),
+                            ("立即同步", "Ctrl+R"),
+                            ("開啟另一個保險庫", "Ctrl+T"),
+                            ("所有保險庫", "Ctrl+1–9"),
+                        ] {
+                            ui.row().w_fill().items_center().children(|ui| {
+                                ui.text(tr(name)).text_sm();
+                                ui.spacer();
+                                ui.text(key).text_sm().muted();
+                            });
+                        }
+                        done = ui.button(tr("返回命令面板")).ghost().clicked();
+                    });
+            });
+            if done {
+                state.shortcuts = false;
+                self.epoch += 1;
+            }
+            self.palette = Some(state);
             return;
         }
         let mut chosen = None;
@@ -221,7 +300,23 @@ impl Cwarden {
                 self.browser.search.clear();
                 self.browser.select(None);
             }
-            Target::Item(id) => {
+            Target::Shortcuts => {
+                state.shortcuts = true;
+                self.palette = Some(state);
+            }
+            Target::Resume => {}
+            Target::Generate => {
+                let mut g = Generator::default();
+                g.roll();
+                self.clipboard.copy(ui, &Zeroizing::new(g.value));
+            }
+            Target::Item(index, id) => {
+                if self.index != index {
+                    self.switch(index);
+                }
+                if self.index != index || self.connection.is_none() {
+                    return;
+                }
                 self.browser.page = Page::All;
                 self.browser.search.clear();
                 self.browser.select(Some(id));

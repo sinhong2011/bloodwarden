@@ -412,6 +412,9 @@ impl Cwarden {
         let offline = self.connection.as_ref().unwrap().session.offline();
         let mut enroll = false;
         let mut reload = false;
+        if self.can_switch() && ui.shortcut_pressed(Shortcut::command('f')) {
+            self.browser.page = Page::All;
+        }
         let section = self.section();
         let mut change = None;
         let b = &mut self.browser;
@@ -567,7 +570,7 @@ impl Cwarden {
                             });
                         });
                     } else if b.page == Page::Generator {
-                        generator(ui, &mut b.generator, &mut self.clipboard);
+                        generator(ui, &mut b.generator, &mut b.generated, &mut self.clipboard);
                     } else {
                         ui.row()
                             .fill()
@@ -663,7 +666,7 @@ impl Browser {
         if self.page != before {
             self.search.clear();
             self.select(None);
-            self.generator.value.clear();
+            self.generator.value.zeroize();
         }
     }
 
@@ -798,6 +801,9 @@ impl Browser {
                                                 .w_fill()
                                                 .truncate();
                                         });
+                                        if self.page == Page::Audit && i.has_issue() {
+                                            ui.icon(I::ShieldCheck).size(14).text_color(t.warning);
+                                        }
                                         if !i.attachments.is_empty() {
                                             ui.icon(I::Paperclip)
                                                 .size(14)
@@ -943,6 +949,9 @@ impl Browser {
                                 ui.icon(I::Star).size(20).text_color(t.warning);
                             }
                         });
+                        if i.insecure_site(){
+                            ui.text(crate::lang::tr("此項目包含未加密的 HTTP 網址。請核對網站是否支援 HTTPS。")).text_sm().text_color(t.warning).w_fill();
+                        }
                         if !i.get("password").is_empty() {
                             ui.column()
                                 .w_fill()
@@ -1228,35 +1237,65 @@ fn editor(ui: &mut Ui<'_>, v: &Vault, item: &mut Item, blocked: bool) -> (bool, 
     (save, cancel)
 }
 
-fn generator(ui: &mut Ui<'_>, g: &mut Generator, clip: &mut Clip) {
+fn generator(
+    ui: &mut Ui<'_>,
+    g: &mut Generator,
+    history: &mut Vec<Zeroizing<String>>,
+    clip: &mut Clip,
+) {
+    use crate::lang::tr;
+    use generate::Mode;
     let t = ui.theme();
-    if g.value.is_empty() && g.groups.contains(&true) {
+    if g.value.is_empty() && (g.mode != Mode::Password || g.groups.contains(&true)) {
         g.roll();
     }
     ui.scroll().fill().gap(18).p(12).children(|ui| {
-        ui.title(crate::lang::tr("密碼產生器"));
+        ui.title(tr("密碼產生器"));
+        let before = g.mode;
+        ui.segmented(&mut g.mode)
+            .aria_label(tr("密碼產生器"))
+            .children(|v| {
+                v.item(Mode::Password, tr("密碼"));
+                v.item(Mode::Passphrase, tr("密碼片語"));
+                v.item(Mode::Pin, "PIN");
+                v.item(Mode::Username, tr("使用者名稱"));
+            });
+        if before != g.mode {
+            g.roll();
+        }
         ui.column()
             .w_fill()
             .gap(18)
             .bg(t.surface)
-            .rounded(16)
-            .p(24)
+            .rounded(8)
+            .p(20)
             .children(|ui| {
                 if g.value.is_empty() {
-                    ui.text(crate::lang::tr("請至少選擇一種字元"))
-                        .text_color(t.danger);
+                    ui.text(tr(if g.mode == Mode::Username {
+                        "請輸入電子郵件或網域"
+                    } else {
+                        "請至少選擇一種字元"
+                    }))
+                    .text_color(t.danger);
                 } else {
-                    ui.text(&g.value).text_size(25).mono().w_fill();
+                    ui.text(&g.value).text_size(20).mono().w_fill();
                 }
                 ui.row().gap(10).children(|ui| {
                     if ui
-                        .button(crate::lang::tr("複製密碼"))
+                        .button(if g.mode == Mode::Password {
+                            tr("複製密碼")
+                        } else {
+                            tr("複製")
+                        })
                         .primary()
                         .icon(I::Copy)
                         .disabled(g.value.is_empty())
                         .clicked()
+                        && clip.try_copy(ui, &g.value)
+                        && history.first().is_none_or(|v| **v != g.value)
                     {
-                        clip.copy(ui, &g.value);
+                        history.insert(0, Zeroizing::new(g.value.clone()));
+                        history.truncate(10);
                     }
                     if ui
                         .button(crate::lang::tr("重新產生"))
@@ -1267,32 +1306,118 @@ fn generator(ui: &mut Ui<'_>, g: &mut Generator, clip: &mut Clip) {
                     }
                 });
                 ui.separator();
-                ui.text(crate::lang::localized!(
-                    "長度　{} 個字元",
-                    "Length  {} characters",
-                    g.size
-                ))
-                .font_semibold();
-                let mut changed = ui.slider(&mut g.size, 8..=64).step(1).w_fill().changed();
-                for (name, flag) in [
-                    crate::lang::tr("小寫字母  a–z"),
-                    crate::lang::tr("大寫字母  A–Z"),
-                    crate::lang::tr("數字  2–9"),
-                    crate::lang::tr("特殊符號  !@#$"),
-                ]
-                .into_iter()
-                .zip(&mut g.groups)
-                {
-                    changed |= ui.switch(flag, name).changed();
+                if g.mode == Mode::Password {
+                    ui.text(crate::lang::localized!(
+                        "長度　{} 個字元",
+                        "Length  {} characters",
+                        g.size
+                    ))
+                    .font_semibold();
+                    let mut changed = ui.slider(&mut g.size, 8..=128).step(1).w_fill().changed();
+                    for (name, flag) in [
+                        crate::lang::tr("小寫字母  a–z"),
+                        crate::lang::tr("大寫字母  A–Z"),
+                        crate::lang::tr("數字  2–9"),
+                        crate::lang::tr("特殊符號  !@#$"),
+                    ]
+                    .into_iter()
+                    .zip(&mut g.groups)
+                    {
+                        changed |= ui.switch(flag, name).changed();
+                    }
+                    if changed {
+                        g.roll();
+                    }
+                    small(
+                        ui,
+                        crate::lang::tr("略過容易混淆的字元，例如大寫 I、小寫 l 和數字 1。"),
+                    );
+                } else {
+                    let mut changed = false;
+                    match g.mode {
+                        Mode::Pin => {
+                            ui.text(format!("PIN · {}", g.digits));
+                            changed |= ui.slider(&mut g.digits, 4..=16).step(1).w_fill().changed();
+                        }
+                        Mode::Passphrase => {
+                            ui.text(crate::lang::localized!("{} 個單字", "{} words", g.words));
+                            changed |= ui.slider(&mut g.words, 3..=20).step(1).w_fill().changed();
+                            changed |= ui
+                                .select(
+                                    &mut g.separator,
+                                    &[
+                                        ("-", "–"),
+                                        (" ", "Space"),
+                                        (".", "."),
+                                        ("_", "_"),
+                                        ("/", "/"),
+                                    ],
+                                )
+                                .aria_label(tr("分隔符號"))
+                                .changed();
+                        }
+                        Mode::Username => {
+                            changed |= ui
+                                .select(
+                                    &mut g.username,
+                                    &[
+                                        (0, tr("隨機單字")),
+                                        (1, "name+tag@example.org"),
+                                        (2, "name@example.org"),
+                                    ],
+                                )
+                                .aria_label(tr("使用者名稱"))
+                                .w_fill()
+                                .changed();
+                            if g.username != 0 {
+                                changed |= text_field(ui, |ui| {
+                                    ui.text_input(&mut g.address)
+                                        .placeholder(if g.username == 1 {
+                                            "name@example.org"
+                                        } else {
+                                            "example.org"
+                                        })
+                                        .aria_label(tr("電子郵件或網域"))
+                                        .w_fill()
+                                        .changed()
+                                });
+                            }
+                        }
+                        Mode::Password => unreachable!(),
+                    }
+                    if g.mode == Mode::Passphrase || (g.mode == Mode::Username && g.username == 0) {
+                        changed |= ui.switch(&mut g.capital, tr("首字母大寫")).changed();
+                        changed |= ui.switch(&mut g.number, tr("加入數字")).changed();
+                    }
+                    if changed {
+                        g.roll();
+                    }
                 }
-                if changed {
-                    g.roll();
-                }
-                small(
-                    ui,
-                    crate::lang::tr("略過容易混淆的字元，例如大寫 I、小寫 l 和數字 1。"),
-                );
             });
+        if !history.is_empty() {
+            ui.row().items_center().w_fill().children(|ui| {
+                ui.text(tr("最近複製 · 鎖定時清除")).font_medium();
+                ui.spacer();
+                if ui.button(tr("清除歷程")).ghost().small().clicked() {
+                    history.clear();
+                }
+            });
+            for (idx, value) in history.iter().enumerate() {
+                ui.row().items_center().w_fill().gap(8).children(|ui| {
+                    ui.text(format!("{}    ••••••••••••", idx + 1))
+                        .mono()
+                        .muted();
+                    ui.spacer();
+                    if ui.button(tr("載入")).small().ghost().clicked() {
+                        g.value.zeroize();
+                        g.value = (**value).clone();
+                    }
+                    if ui.button(tr("複製")).small().ghost().clicked() {
+                        clip.copy(ui, value);
+                    }
+                });
+            }
+        }
     });
 }
 fn file_picker(ui: &mut Ui<'_>, form: &mut local::Form) {

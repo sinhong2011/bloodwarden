@@ -7,7 +7,9 @@ mod cache;
 mod chrome;
 mod desktop;
 mod fuzzy;
+mod generate;
 mod hello;
+mod hotkeys;
 mod lang;
 mod local;
 mod palette;
@@ -21,6 +23,7 @@ mod workspace;
 
 use api::{Action, Change, Login, Session};
 use cpui::{App, Bitmap, Color, Locale, Options, Shortcut, Theme, Ui};
+use generate::Generator;
 use std::{
     sync::{
         Arc,
@@ -28,7 +31,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tools::{Clip, Generator};
+use tools::Clip;
 use uuid::Uuid;
 use vault::{Item, Vault};
 use zeroize::{Zeroize, Zeroizing};
@@ -66,7 +69,7 @@ impl Page {
             Self::Passkeys => i.has_passkey,
             Self::Files => !i.attachments.is_empty(),
             Self::Codes => !i.get("totp").is_empty(),
-            Self::Audit => i.weak() || i.reused,
+            Self::Audit => i.has_issue(),
             Self::Folder(id) => i.folder == *id,
             Self::Shared => !i.personal(),
             Self::Personal => i.personal(),
@@ -87,6 +90,7 @@ struct Browser {
     draft: Option<Box<Item>>,
     folder: Option<String>,
     generator: Generator,
+    generated: Vec<Zeroizing<String>>,
 }
 impl Browser {
     fn select(&mut self, id: Option<Uuid>) {
@@ -108,29 +112,68 @@ impl Browser {
         self.confirm = None;
     }
     fn matches<'a>(&self, v: &'a Vault) -> Vec<&'a Item> {
+        self.ranked(v).into_iter().map(|(_, i)| i).collect()
+    }
+    fn ranked<'a>(&self, v: &'a Vault) -> Vec<(u32, &'a Item)> {
         let query = self.search.trim();
+        let mut quoted = false;
+        let words = query
+            .split(|ch: char| {
+                if ch == '"' {
+                    quoted = !quoted;
+                }
+                !quoted && ch.is_whitespace()
+            })
+            .filter(|s| !s.is_empty())
+            .map(|w| w.replace('"', "").to_lowercase())
+            .collect::<Vec<_>>();
         let mut list = Vec::new();
         for item in v.items.iter().filter(|i| self.page.accepts(i)) {
             let mut terms = vec![];
             let mut hit = true;
-            for word in query.split_whitespace() {
+            for word in &words {
+                let word = word.as_str();
                 hit &= match word {
                     "has:passkey" => item.has_passkey,
                     "has:attachment" => !item.attachments.is_empty(),
-                    "has:otp" => !item.get("totp").is_empty(),
-                    "is:favorite" => item.favorite,
-                    "type:login" => item.kind == 1,
+                    "has:otp" | "has:code" | "has:2fa" => !item.get("totp").is_empty(),
+                    "has:issue" => item.has_issue(),
+                    "is:weak" => item.weak(),
+                    "is:reused" => item.reused,
+                    "is:http" => item.insecure_site(),
+                    "is:favorite" | "is:fav" | "is:starred" => item.favorite,
+                    "type:login" | "type:password" => item.kind == 1,
                     "type:note" => item.kind == 2,
                     "type:card" => item.kind == 3,
-                    "type:identity" => item.kind == 4,
-                    "type:ssh" => item.kind == 5,
+                    "type:identity" | "type:id" => item.kind == 4,
+                    "type:ssh" | "type:key" => item.kind == 5,
                     "type:bank" => item.kind == 6,
                     "type:license" => item.kind == 7,
                     "type:passport" => item.kind == 8,
-                    _ if word.starts_with('#') => v.folders.iter().any(|(id, name)| {
-                        &item.folder == id
-                            && name.to_lowercase().contains(&word[1..].to_lowercase())
-                    }),
+                    _ if word.starts_with("vault:") || word.starts_with("in:") => {
+                        let target = word.split_once(':').unwrap().1;
+                        match target {
+                            "personal" => item.personal(),
+                            "all" => true,
+                            _ => !target.is_empty() && item.org.to_lowercase().contains(target),
+                        }
+                    }
+                    _ if word.starts_with('#') || word.starts_with("folder:") => {
+                        let target = word.strip_prefix('#').unwrap_or_else(|| &word[7..]);
+                        if target.is_empty()
+                            || !v
+                                .folders
+                                .iter()
+                                .any(|(_, name)| name.to_lowercase().contains(target))
+                        {
+                            terms.push(word);
+                            true
+                        } else {
+                            v.folders.iter().any(|(id, name)| {
+                                &item.folder == id && name.to_lowercase().contains(target)
+                            })
+                        }
+                    }
                     _ => {
                         terms.push(word);
                         true
@@ -143,21 +186,25 @@ impl Browser {
             let points = if terms.is_empty() {
                 Some(0)
             } else {
-                fuzzy::rank(
-                    &terms.join(""),
-                    &item.name,
-                    &format!(
-                        "{} {} {} {}",
-                        item.subtitle(),
-                        item.get("uri"),
-                        item.org,
-                        item.attachments
-                            .iter()
-                            .map(|a| a.0.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    ),
-                )
+                let meta = format!(
+                    "{} {} {} {} {}",
+                    item.subtitle(),
+                    item.get("uri"),
+                    item.org,
+                    item.sites
+                        .iter()
+                        .map(|(url, _)| url.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    item.attachments
+                        .iter()
+                        .map(|a| a.0.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+                terms.iter().try_fold(0u32, |total, term| {
+                    fuzzy::rank(term, &item.name, &meta).map(|score| total.saturating_add(score))
+                })
             };
             if let Some(score) = points {
                 list.push((score, item));
@@ -169,7 +216,7 @@ impl Browser {
         if self.reverse {
             list.reverse();
         }
-        list.into_iter().map(|(_, i)| i).collect()
+        list
     }
 }
 
@@ -817,6 +864,24 @@ mod tests {
         lang::set(false);
     }
     #[test]
+    fn shortcuts_before_login() {
+        let mut h = screen(true);
+        h.frame();
+        h.shortcut(Shortcut::command('k'));
+        h.frame();
+        h.frame();
+        h.type_text("快捷鍵");
+        h.frame();
+        h.key(cpui::Key::Enter);
+        h.frame();
+        h.frame();
+        h.get(Role::Button, "還原預設");
+        snapshot(&h, "hotkeys");
+        h.key(cpui::Key::Escape);
+        h.frame();
+        assert!(h.app.palette.is_none());
+    }
+    #[test]
     fn sign_in() {
         let mut h = screen(false);
         h.frame();
@@ -852,6 +917,12 @@ mod tests {
         h.shortcut(Shortcut::command('n'));
         h.frame();
         h.app.browser.draft.as_mut().unwrap().name = "Example".into();
+        h.shortcut(Shortcut::command('k'));
+        h.frame();
+        assert!(h.app.palette.is_some());
+        h.key(cpui::Key::Escape);
+        h.frame();
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "Example");
         h.frame();
         h.click(Role::Button, "儲存");
         wait(&mut h);
@@ -969,6 +1040,20 @@ mod tests {
         wait(&mut h);
         assert_eq!(h.app.email, "Work.kdbx");
         assert!(h.app.browser.search.is_empty());
+        h.shortcut(Shortcut::command('k'));
+        h.frame();
+        h.frame();
+        h.type_text("has:attachment");
+        h.frame();
+        h.key(cpui::Key::Down);
+        h.frame();
+        h.key(cpui::Key::Enter);
+        h.frame();
+        assert_eq!(h.app.email, "Personal.kdbx");
+        h.app.browser.search = "Exam".into();
+        h.app.switch(1);
+        h.frame();
+        assert_eq!(h.app.email, "Work.kdbx");
         snapshot(&h, "attachments");
         h.resize(960, 640);
         h.frame();
@@ -1118,6 +1203,12 @@ mod tests {
             search: "ghb is:favorite".into(),
             ..Browser::default()
         };
+        assert_eq!(b.matches(&v).len(), 1);
+        v.items[0].folder = "a".into();
+        v.items[0].sites.push(("HTTP://example.org".into(), None));
+        v.folders.push(("a".into(), "Home Office/Dev".into()));
+        b.search =
+            r#"example git folder:"Home Office" has:issue is:http is:fav type:password"#.into();
         assert_eq!(b.matches(&v).len(), 1);
         b.search = "nevermatch".into();
         assert!(b.matches(&v).is_empty());

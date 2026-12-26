@@ -436,6 +436,38 @@ pub fn tr(value: &str) -> &str {
         }
         "無法啟動系統匣" => "System tray unavailable",
         "先儲存或取消目前操作。" => "Finish or cancel the current task first.",
+        "全域快捷鍵" => "Global shortcuts",
+        "修飾鍵" => "Modifiers",
+        "按鍵" => "Key",
+        "還原預設" => "Reset to defaults",
+        "快捷鍵已被占用，請選擇其他組合。" => {
+            "Shortcut unavailable. Choose another combination."
+        }
+        "無法儲存快捷鍵設定。" => "Could not save shortcuts.",
+        "快捷鍵尚未啟用" => "Shortcut inactive.",
+        "目前使用" => "Active shortcut",
+        "停用" => "Off",
+        "套用" => "Apply",
+        "在任何應用程式中使用。選好組合後按該列的「套用」。" => {
+            "Available in any app. Choose a combination, then click Apply on that row."
+        }
+        "繼續編輯" => "Resume editing",
+        "返回命令面板" => "Back to commands",
+        "複製新密碼" => "Copy a new password",
+        "密碼片語" => "Passphrase",
+        "隨機單字" => "Random word",
+        "分隔符號" => "Separator",
+        "電子郵件或網域" => "Email or domain",
+        "首字母大寫" => "Capitalize",
+        "加入數字" => "Include a number",
+        "最近複製 · 鎖定時清除" => "Recently copied · cleared on lock",
+        "清除歷程" => "Clear history",
+        "載入" => "Load",
+        "複製" => "Copy",
+        "請輸入電子郵件或網域" => "Enter an email or domain",
+        "此項目包含未加密的 HTTP 網址。請核對網站是否支援 HTTPS。" => {
+            "This item includes an HTTP address. Check whether the site supports HTTPS."
+        }
         _ => value,
     }
 }

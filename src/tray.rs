@@ -1,9 +1,13 @@
 //! Native notification icon and a dedicated Win32 message loop.
 use crate::desktop::{Command, Event};
+use crate::hotkeys::{self, Combo};
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
     sync::mpsc,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -12,6 +16,35 @@ use windows_sys::Win32::{
 };
 thread_local! {
     static STATE:RefCell<Option<(mpsc::Sender<Event>,cpui::Waker,u32)>>=const{RefCell::new(None)};
+}
+const REBIND: u32 = WM_APP + 2;
+type BindingRequest = (usize, Combo);
+thread_local! {
+    static BINDINGS:RefCell<[Option<(i32,Combo)>;4]>=const{RefCell::new([None;4])};
+    static REQUEST:RefCell<Option<mpsc::Receiver<BindingRequest>>>=const{RefCell::new(None)};
+}
+// Register on the owner thread. Alternate IDs so a conflict cannot lose the old combination.
+fn rebind(hwnd: HWND, index: usize, combo: Combo) -> bool {
+    BINDINGS.with_borrow_mut(|bindings| {
+        let slot = &mut bindings[index];
+        if slot.is_some_and(|(_, old)| old == combo) {
+            return true;
+        }
+        let base = 100 + index as i32 * 2;
+        let id = base + i32::from(slot.is_some_and(|(prev, _)| prev == base));
+        unsafe {
+            if combo.mods != 0
+                && RegisterHotKey(hwnd, id, combo.mods | MOD_NOREPEAT, u32::from(combo.key)) == 0
+            {
+                return false;
+            }
+            if let Some((prev, _)) = *slot {
+                UnregisterHotKey(hwnd, prev);
+            }
+        }
+        *slot = (combo.mods != 0).then_some((id, combo));
+        true
+    })
 }
 const CALLBACK: u32 = WM_APP + 1;
 fn wide(s: &str) -> Vec<u16> {
@@ -59,6 +92,7 @@ fn menu(hwnd: HWND) {
         ("命令面板", Command::Palette),
         ("立即同步", Command::Sync),
         ("鎖定所有保險庫", Command::Lock),
+        ("複製新密碼", Command::Generate),
         ("隱藏到系統匣", Command::Hide),
         ("結束 Cwarden", Command::Quit),
     ];
@@ -69,10 +103,17 @@ fn menu(hwnd: HWND) {
             return;
         }
         for (i, (label, _)) in labels.iter().enumerate() {
-            if i == 5 {
+            if i == 6 {
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
             }
-            AppendMenuW(menu, MF_STRING, i + 1, wide(tr(label)).as_ptr());
+            let mut title = tr(label).to_owned();
+            if let Some(index) = hotkeys::ACTIONS.iter().position(|t| t == label)
+                && let Some((_, combo)) = BINDINGS.with_borrow(|b| b[index])
+            {
+                title.push('\t');
+                title.push_str(&combo.label());
+            }
+            AppendMenuW(menu, MF_STRING, i + 1, wide(&title).as_ptr());
         }
         let mut pt = POINT::default();
         GetCursorPos(&mut pt);
@@ -97,6 +138,21 @@ fn menu(hwnd: HWND) {
 }
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
+        REBIND => REQUEST.with_borrow(|rx| {
+            let Some((index, combo)) = rx.as_ref().and_then(|r| r.try_recv().ok()) else {
+                return 0;
+            };
+            isize::from(rebind(hwnd, index, combo))
+        }),
+        WM_HOTKEY => {
+            if let Some(idx) = BINDINGS.with_borrow(|b| {
+                b.iter()
+                    .position(|x| x.is_some_and(|(id, _)| id as usize == w))
+            }) {
+                dispatch(hotkeys::action(idx));
+            }
+            0
+        }
         CALLBACK => {
             match l as u32 {
                 WM_LBUTTONUP => dispatch(Command::Show),
@@ -106,6 +162,13 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_DESTROY => {
+            BINDINGS.with_borrow(|b| {
+                for (id, _) in b.iter().flatten() {
+                    unsafe {
+                        UnregisterHotKey(hwnd, *id);
+                    }
+                }
+            });
             notify(hwnd, NIM_DELETE);
             unsafe { PostQuitMessage(0) };
             0
@@ -117,9 +180,16 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         _ => unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
 }
-pub struct Tray(usize);
+pub struct Tray(usize, mpsc::Sender<BindingRequest>);
 impl Tray {
+    pub fn bind(&self, index: usize, combo: Combo) -> bool {
+        if index >= 4 || self.1.send((index, combo)).is_err() {
+            return false;
+        }
+        unsafe { SendMessageW(self.0 as HWND, REBIND, 0, 0) != 0 }
+    }
     pub fn start(tx: mpsc::Sender<Event>, wake: cpui::Waker) -> Option<Self> {
+        let (send, requests) = mpsc::channel();
         let (ready, rx) = mpsc::sync_channel(1);
         // The hidden owner receives Explorer's TaskbarCreated broadcast on restart.
         std::thread::spawn(move || unsafe {
@@ -135,6 +205,7 @@ impl Tray {
                 return;
             }
             let taskbar = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
+            REQUEST.set(Some(requests));
             STATE.set(Some((tx, wake, taskbar)));
             let hwnd = CreateWindowExW(
                 0,
@@ -165,7 +236,7 @@ impl Tray {
         });
         rx.recv_timeout(std::time::Duration::from_secs(2))
             .ok()
-            .map(Self)
+            .map(|h| Self(h, send))
     }
 }
 impl Drop for Tray {

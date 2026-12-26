@@ -203,6 +203,17 @@ impl Item {
         });
         if s.is_empty() { label(self.kind) } else { s }
     }
+    pub fn insecure_site(&self) -> bool {
+        let http = |site: &str| {
+            site.trim_start()
+                .get(..7)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        };
+        self.kind == 1 && (http(self.get("uri")) || self.sites.iter().any(|(url, _)| http(url)))
+    }
+    pub fn has_issue(&self) -> bool {
+        self.weak() || self.reused || self.insecure_site()
+    }
     pub fn weak(&self) -> bool {
         let p = self.get("password");
         !p.is_empty() && p.chars().count() < 12

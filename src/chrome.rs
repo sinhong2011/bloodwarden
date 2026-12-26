@@ -290,7 +290,7 @@ impl Cwarden {
                             ui,
                             I::Search,
                             crate::lang::tr("命令面板  Ctrl+K"),
-                            self.can_switch(),
+                            self.idle(),
                         ) {
                             if self.palette.is_some() {
                                 self.palette = None;
@@ -463,6 +463,16 @@ impl Cwarden {
                 ui.icon(if self.locked { I::Lock } else { I::ShieldCheck })
                     .size(14)
                     .text_color(if self.watch.stale { t.warning } else { t.ring });
+                let seconds = self.clipboard.remaining();
+                if seconds > 0 {
+                    ui.text(crate::lang::localized!(
+                        "剪貼簿 {} 秒",
+                        "Clipboard {}s",
+                        seconds
+                    ))
+                    .text_sm()
+                    .text_color(t.ring);
+                }
                 if let Some(c) = &self.connection {
                     ui.text(source(self.server)).text_sm().muted();
                     ui.icon(I::ChevronRight)

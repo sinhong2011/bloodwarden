@@ -1,11 +1,6 @@
+use crate::generate::Generator;
 use clipboard_win::{Clipboard, options::NoClear, raw};
 use cpui::Ui;
-use rand::{
-    SeedableRng,
-    rngs::OsRng,
-    rngs::StdRng,
-    seq::{IndexedRandom, SliceRandom},
-};
 use std::{
     num::NonZeroU32,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -15,6 +10,15 @@ use totp_rs::{Algorithm, Secret, TOTP};
 #[derive(Default)]
 pub struct Clip(Option<(NonZeroU32, Instant)>);
 impl Clip {
+    pub fn generate(&mut self) -> bool {
+        self.write(&Generator::fresh()).is_some()
+    }
+    pub fn remaining(&self) -> u64 {
+        self.0
+            .filter(|(seq, _)| raw::seq_num() == Some(*seq))
+            .map(|(_, until)| until.saturating_duration_since(Instant::now()).as_secs() + 1)
+            .unwrap_or(0)
+    }
     fn write(&mut self, text: &str) -> Option<()> {
         let _guard = Clipboard::new_attempts(10).ok()?;
         let marker = raw::register_format("ExcludeClipboardContentFromMonitorProcessing")?;
@@ -36,11 +40,16 @@ impl Clip {
         Some(())
     }
     pub fn copy(&mut self, ui: &mut Ui<'_>, text: &str) {
+        self.try_copy(ui, text);
+    }
+    pub fn try_copy(&mut self, ui: &mut Ui<'_>, text: &str) -> bool {
         if self.write(text).is_some() {
             ui.toast(crate::lang::tr("已複製，30 秒後清除")).success();
+            true
         } else {
             ui.toast(crate::lang::tr("無法使用剪貼簿，請再試一次"))
                 .danger();
+            false
         }
     }
     pub fn clear(&mut self, force: bool) {
@@ -86,46 +95,6 @@ fn otp_at(secret: &str, now: u64) -> Option<(String, u64, u64)> {
     Some((t.generate(now), t.step - now % t.step, t.step))
 }
 
-pub struct Generator {
-    pub size: usize,
-    pub groups: [bool; 4],
-    pub value: String,
-}
-impl Default for Generator {
-    fn default() -> Self {
-        Self {
-            size: 20,
-            groups: [true; 4],
-            value: String::new(),
-        }
-    }
-}
-impl Generator {
-    pub fn roll(&mut self) {
-        let sets: [&[u8]; 4] = [
-            b"abcdefghijkmnopqrstuvwxyz",
-            b"ABCDEFGHJKLMNPQRSTUVWXYZ",
-            b"23456789",
-            b"!@#$%&*+-=?_",
-        ];
-        let mut rng = StdRng::from_rng(&mut rand::TryRngCore::unwrap_err(OsRng));
-        let mut chars = Vec::new();
-        let mut alphabet = Vec::<u8>::new();
-        for (set, on) in sets.into_iter().zip(self.groups) {
-            if on {
-                alphabet.extend_from_slice(set);
-                chars.push(*set.choose(&mut rng).unwrap());
-            }
-        }
-        if !alphabet.is_empty() {
-            while chars.len() < self.size {
-                chars.push(*alphabet.choose(&mut rng).unwrap());
-            }
-            chars.shuffle(&mut rng);
-        }
-        self.value = String::from_utf8(chars).unwrap();
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

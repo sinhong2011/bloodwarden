@@ -52,3 +52,9 @@ Browser autofill and save prompts were informed by Triwarden's WebExtension
 and Keyguard's autofill save-offer tests.
 https://github.com/sinhong2011/triwarden/tree/main/BrowserExtension/WebExtension
 https://github.com/AChep/keyguard-app/blob/f299f1a6fe87aca6d1a960b6bb5a5edc88693907/common/src/androidUnitTest/kotlin/com/artemchep/keyguard/android/autofill/AutofillSaveOfferTest.kt
+
+The bundled Electronic Frontier Foundation large wordlist is distributed unchanged
+from Triwarden's TriCrypto resources (revision 83941f4).
+Source: https://www.eff.org/dice
+Attribution: Electronic Frontier Foundation, Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/

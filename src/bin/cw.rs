@@ -1,4 +1,6 @@
 //! Console front-end. No vault contents, keys or password arguments cross this boundary.
+#[path = "../generate.rs"]
+mod generate;
 use std::{
     env,
     process::{Command, ExitCode},
@@ -9,10 +11,58 @@ fn main() -> ExitCode {
     let mut app = Command::new(env::current_exe().unwrap().with_file_name("Cwarden.exe"));
     match cmd.to_str().unwrap_or_default() {
         "help" | "--help" | "-h" => println!(
-            "cw {}\n  open [file.kdbx]       Start Cwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  version                Print version",
+            "cw {}\n  open [file.kdbx]       Start Cwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  generate [--length N]  Generate a password locally (8-128)\n  generate --passphrase | --pin | --username\n  version                Print version",
             env!("CARGO_PKG_VERSION")
         ),
         "version" | "--version" | "-V" => println!("{}", env!("CARGO_PKG_VERSION")),
+        "generate" => {
+            let value = match args.next() {
+                None => generate::Generator::fresh(),
+                Some(flag)
+                    if matches!(flag.to_str(), Some("--passphrase" | "--pin" | "--username")) =>
+                {
+                    if args.next().is_some() {
+                        return ExitCode::from(2);
+                    }
+                    let mode = match flag.to_str() {
+                        Some("--passphrase") => generate::Mode::Passphrase,
+                        Some("--pin") => generate::Mode::Pin,
+                        _ => generate::Mode::Username,
+                    };
+                    let mut g = generate::Generator {
+                        mode,
+                        number: mode == generate::Mode::Username,
+                        ..Default::default()
+                    };
+                    g.roll();
+                    zeroize::Zeroizing::new(g.value)
+                }
+                Some(flag) if flag == "--length" => {
+                    let Some(n) = args
+                        .next()
+                        .and_then(|a| a.to_str()?.parse::<usize>().ok())
+                        .filter(|n| (8..=128).contains(n))
+                    else {
+                        eprintln!("Expected length 8 to 128");
+                        return ExitCode::from(2);
+                    };
+                    if args.next().is_some() {
+                        return ExitCode::from(2);
+                    }
+                    let mut g = generate::Generator {
+                        size: n,
+                        ..Default::default()
+                    };
+                    g.roll();
+                    zeroize::Zeroizing::new(g.value)
+                }
+                _ => {
+                    eprintln!("Use cw generate [--length N]");
+                    return ExitCode::from(2);
+                }
+            };
+            println!("{}", value.as_str());
+        }
         "open" => {
             if let Some(p) = args.next() {
                 let Ok(path) = std::fs::canonicalize(p) else {
