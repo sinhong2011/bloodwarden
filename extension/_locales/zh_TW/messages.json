@@ -1,0 +1,8 @@
+{
+  "description": {
+    "message": "從欄位下拉選擇 Cwarden 帳號，按網站啟用填入與儲存提示。支援通行金鑰。"
+  },
+  "fill": {
+    "message": "使用 Cwarden 填入登入資料"
+  }
+}

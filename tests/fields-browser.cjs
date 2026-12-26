@@ -3,6 +3,7 @@ const {chromium}=require(process.env.CWARDEN_PLAYWRIGHT||"playwright");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),assert=require("node:assert/strict");
 const ext=fs.mkdtempSync(path.join(os.tmpdir(),"cw-field-test-"));
 const live=process.env.CWARDEN_TRIAL==="1";
+const browser=process.env.CWARDEN_BROWSER || "msedge";
 const origin="https://account.example.org";
 const user="sample@example.org";
 const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;font:16px Segoe UI;background:#eef2f6}form{padding:38px;width:340px;background:white;border-radius:16px}input,button{font:inherit;display:block;border:1px solid #cbd5e1;border-radius:8px;width:100%;height:44px;margin:6px 0 20px;padding:10px}button{background:#3061b4;color:white}h1{font-size:22px}</style>
@@ -16,9 +17,10 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
     const worker=path.join(ext,"worker.js");
     fs.writeFileSync(worker,fs.readFileSync(worker,"utf8").replaceAll("com.cwarden.bridge","com.cwarden.trial"));
   }
-  const ctx=await chromium.launchPersistentContext("",{channel:"msedge",headless:true,viewport:{width:700,height:480},
-    args:["--disable-extensions-except="+ext,"--load-extension="+ext]});
+  const ctx=await chromium.launchPersistentContext("",{channel:browser,headless:true,viewport:{width:700,height:480},ignoreDefaultArgs:["--disable-extensions"],
+    args:browser==="chrome"?["--enable-unsafe-extension-debugging"]:["--disable-extensions-except="+ext,"--load-extension="+ext]});
   try{
+    if(browser==="chrome")await (await ctx.browser().newBrowserCDPSession()).send("Extensions.loadUnpacked",{path:ext});
     const sw=ctx.serviceWorkers()[0]??await ctx.waitForEvent("serviceworker",{timeout:9000});
     await ctx.route("**/*",r=>r.fulfill({contentType:"text/html",body:html}));
     const page=await ctx.newPage();
@@ -31,6 +33,9 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
       if(!live){
         chrome.runtime.sendNativeMessage=async(host,msg)=>{
           if(host!=="com.cwarden.bridge"||msg.origin!==new URL(url).origin)throw Error();
+          const token="00000000-0000-4000-a000-000000000001";
+          if(msg.inline?.action==="list")return {origin:msg.origin,status:"ok",rows:[{token,title:"Fixture",username:"sample@example.org"}]};
+          if(!msg.save && msg.inline?.token!==token)throw Error("Unexpected request");
           requests.push(msg);
           if(msg.save)return {pending:true};
           if(globalThis.hold)await new Promise(done=>globalThis.release=done);
@@ -48,11 +53,10 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
     };
     async function inline(){
       await page.click("#pass");
-      const pos=await page.locator("#pass").boundingBox();
-      await page.mouse.move(pos.x+pos.width-21,pos.y+pos.height/2);
-      await page.waitForTimeout(120);
-      if(!live && !(await page.inputValue("#pass")))await page.screenshot({path:".build/fields-ux.png"});
-      await page.mouse.click(pos.x+pos.width-21,pos.y+pos.height/2);
+      await page.waitForTimeout(450);
+      if(!live)await page.screenshot({path:".build/fields-ux.png"});
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
     }
     if(live){
       console.log("Requesting desktop save");
@@ -64,6 +68,11 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
       console.log("Requesting inline fill");
     }
     await page.reload();await page.fill("#pass","");
+    if(!live){
+      await page.click("#name");await page.waitForTimeout(200);
+      await page.keyboard.press("Escape");
+      assert.equal(await count(),0);
+    }
     await inline();
     await page.waitForFunction(()=>document.querySelector("#pass").value==="fixture-2",null,{timeout:live?32000:3000});
     assert.equal(await page.inputValue("#name"),user);

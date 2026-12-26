@@ -4,11 +4,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      ref:
-        type: string
-        required: true
 
 permissions:
   contents: read
@@ -36,9 +31,19 @@ jobs:
           key: windows-msvc-1.93-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             windows-msvc-1.93-v1-${{ hashFiles('Cargo.lock') }}-
+            windows-msvc-1.93-v1-
       - run: node --test tests/worker.test.cjs
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked -- --test-threads=1
       - run: cargo build --release --locked
-
+      - name: Package Windows distribution
+        if: github.event_name == 'push'
+        run: ./scripts/package.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: windows-x64
+          path: dist/upload-*/*
+          if-no-files-found: error
+          retention-days: 14

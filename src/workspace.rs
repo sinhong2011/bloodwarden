@@ -51,7 +51,8 @@ impl Probe {
     ) -> anyhow::Result<Self> {
         use anyhow::Context;
         use sha2::{Digest, Sha256};
-        let mut file = std::fs::File::open(path).context("檔案無法存取，正在等待重新連線")?;
+        let mut file =
+            std::fs::File::open(path).context(crate::lang::tr("檔案無法存取，正在等待重新連線"))?;
         let meta = file.metadata()?;
         let stamp = (meta.len(), meta.modified()?);
         if let Some(old) = last
@@ -77,7 +78,7 @@ impl Watch {
         if let Some(rx) = &self.probe {
             let result = match rx.try_recv() {
                 Err(TryRecvError::Empty) => return None,
-                Err(_) => Err(anyhow::anyhow!("檔案檢查中斷")),
+                Err(_) => Err(anyhow::anyhow!(crate::lang::tr("檔案檢查中斷"))),
                 Ok(result) => result,
             };
             self.probe = None;
@@ -142,27 +143,27 @@ impl Cwarden {
     }
     pub fn title(&self) -> String {
         if self.locked {
-            return "已鎖定  —  Cwarden".into();
+            return crate::lang::tr("已鎖定  —  Cwarden").into();
         }
         if let Some(req) = &self.bridge.request {
             return if req.save.is_some() {
-                "確認儲存密碼  —  Cwarden"
+                crate::lang::tr("確認儲存密碼  —  Cwarden")
             } else if req.passkey.is_some() {
-                "確認通行金鑰  —  Cwarden"
+                crate::lang::tr("確認通行金鑰  —  Cwarden")
             } else {
-                "確認自動填入  —  Cwarden"
+                crate::lang::tr("確認自動填入  —  Cwarden")
             }
             .into();
         }
         let Some(c) = &self.connection else {
-            return "開啟保險庫  —  Cwarden".into();
+            return crate::lang::tr("開啟保險庫  —  Cwarden").into();
         };
         let state = if self.watch.stale {
-            " · 外部變更"
+            crate::lang::tr(" · 外部變更")
         } else if self.browser.editing() {
-            " · 編輯中"
+            crate::lang::tr(" · 編輯中")
         } else if c.session.offline() {
-            " · 唯讀"
+            crate::lang::tr(" · 唯讀")
         } else {
             ""
         };
@@ -174,6 +175,7 @@ impl Cwarden {
         format!("{name}{state}  —  Cwarden")
     }
     fn take_tab(&mut self) -> Tab {
+        self.bridge.clear_picker();
         self.browser.reveal = false;
         self.browser.generator.value.zeroize();
         self.password.zeroize();
@@ -303,7 +305,7 @@ impl Cwarden {
 pub fn source(server: usize) -> &'static str {
     match server {
         0 => "Kiri",
-        1 => "自架伺服器",
+        1 => crate::lang::tr("自架伺服器"),
         2 => "Bitwarden US",
         3 => "Bitwarden EU",
         _ => "KeePass",

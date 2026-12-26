@@ -37,9 +37,10 @@ impl Clip {
     }
     pub fn copy(&mut self, ui: &mut Ui<'_>, text: &str) {
         if self.write(text).is_some() {
-            ui.toast("已複製，30 秒後清除").success();
+            ui.toast(crate::lang::tr("已複製，30 秒後清除")).success();
         } else {
-            ui.toast("無法使用剪貼簿，請再試一次").danger();
+            ui.toast(crate::lang::tr("無法使用剪貼簿，請再試一次"))
+                .danger();
         }
     }
     pub fn clear(&mut self, force: bool) {

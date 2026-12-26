@@ -1,0 +1,28 @@
+#requires -Version 7
+$ErrorActionPreference = 'Stop'
+Set-Location "$PSScriptRoot/.."
+$version = (Get-Content extension/manifest.json -Raw | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$' -or (& ./target/release/cw.exe version) -ne $version -or
+    (Get-Item target/release/cwarden.exe).VersionInfo.ProductVersion -ne $version) {
+    throw 'Build both Windows binaries with the same version as the extension before packaging.'
+}
+$stage = "dist/$version"
+$out = "dist/upload-$version"
+New-Item -ItemType Directory -Path $stage, $out | Out-Null
+$docs = @('README.md','LICENSE','NOTICE','LICENSE-APACHE','LICENSE-KEEPASS')
+Copy-Item -LiteralPath $docs -Destination $stage
+Copy-Item target/release/cwarden.exe "$stage/Cwarden.exe"
+Copy-Item target/release/cw.exe "$stage/cw.exe"
+Copy-Item extension "$stage/extension" -Recurse
+git archive --format=zip --output="$stage/Cwarden-source.zip" HEAD
+if ($LASTEXITCODE) { throw 'Failed to archive source' }
+
+$files = @("Cwarden-Windows-x64-$version.zip", "Cwarden-extension-$version.zip")
+[IO.Compression.ZipFile]::CreateFromDirectory("$PWD/$stage", "$PWD/$out/$($files[0])")
+[IO.Compression.ZipFile]::CreateFromDirectory("$PWD/$stage/extension", "$PWD/$out/$($files[1])")
+$sums = foreach ($file in $files) {
+    $hash = (Get-FileHash "$out/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $file"
+}
+[IO.File]::WriteAllText("$PWD/$out/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+$sums

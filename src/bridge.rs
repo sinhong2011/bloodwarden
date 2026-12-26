@@ -4,6 +4,7 @@ use crate::Vault;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::Url;
 use serde_json::{Value, json};
+use std::sync::{Arc, Weak};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
@@ -64,7 +65,11 @@ const PIPE: &str = r"\\.\pipe\Cwarden.Browser.2";
 const BROWSERS: [&str; 2] = [r"Software\Google\Chrome", r"Software\Microsoft\Edge"];
 const LIMIT: usize = 65536;
 type Reply = Zeroizing<Vec<u8>>;
+pub(crate) mod control;
+mod picker;
+use picker::{Inline, Picker};
 pub struct Request {
+    inline: Option<Inline>,
     pub origin: String,
     pub save: Option<Save>,
     pub passkey: Option<crate::passkey::Ceremony>,
@@ -76,6 +81,7 @@ impl Request {
     pub(crate) fn example_save(password: &str) -> Self {
         Self {
             origin: "https://account.example.org".into(),
+            inline: None,
             save: Some(Save {
                 username: "sample@example.org".into(),
                 password: password.into(),
@@ -90,6 +96,7 @@ impl Request {
     pub(crate) fn example_passkey() -> Self {
         Self {
             origin: "https://login.example.org".into(),
+            inline: None,
             save: None,
             passkey: Some(crate::passkey::fixture()),
             until: Instant::now() + Duration::from_secs(89),
@@ -362,10 +369,12 @@ fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Re
     #[serde(deny_unknown_fields)]
     struct Input {
         origin: String,
+        inline: Option<Inline>,
         save: Option<Save>,
         passkey: Option<crate::passkey::Ceremony>,
     }
     let Input {
+        inline,
         origin,
         passkey,
         save,
@@ -385,12 +394,18 @@ fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Re
     if let Some(p) = &passkey {
         p.validate(&origin)?;
     }
-    let duration = Duration::from_secs(if passkey.is_some() || save.is_some() {
+    if inline.is_some() {
+        ensure!(passkey.is_none() && save.is_none(), "conflicting requests");
+    }
+    let duration = Duration::from_secs(if inline.is_some() {
+        6
+    } else if passkey.is_some() || save.is_some() {
         90
     } else {
         30
     });
     tx.send(Request {
+        inline,
         origin,
         passkey,
         save,
@@ -404,12 +419,16 @@ fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Re
 
 #[derive(Default)]
 pub struct Bridge {
+    picker: Picker,
     pub enabled: bool,
     started: bool,
     rx: Option<Receiver<Request>>,
     pub request: Option<Request>,
 }
 impl Bridge {
+    pub fn clear_picker(&mut self) {
+        self.picker = Picker::default();
+    }
     pub fn start(&mut self, wake: cpui::Waker) -> Result<()> {
         self.started = true;
         self.enabled = installed().unwrap_or(false);
@@ -442,7 +461,7 @@ impl Bridge {
         &mut self,
         app: &mut cpui::AppControl<'_>,
         accept: bool,
-        vault: Option<&Vault>,
+        vault: Option<&Arc<Vault>>,
         writable: bool,
     ) -> Result<()> {
         if !self.started {
@@ -451,13 +470,20 @@ impl Bridge {
         if let Some(rx) = &self.rx
             && let Ok(r) = rx.try_recv()
             && self.enabled
-            && accept
-            && self.request.is_none()
-            && (r.save.is_none() || writable)
-            && vault.is_some_and(|v| r.needs_prompt(v))
             && r.until > Instant::now()
             && installed().unwrap_or(false)
         {
+            let ready = accept && self.request.is_none();
+            if r.inline.is_some() {
+                // Listing and redeeming a choice must never raise the desktop window.
+                return self.picker.answer(&r, vault, ready);
+            }
+            if !ready
+                || (r.save.is_some() && !writable)
+                || !vault.is_some_and(|v| r.needs_prompt(v))
+            {
+                return Ok(());
+            }
             // A save is now held only by the desktop and survives a page navigation.
             // Acknowledge receipt, never send a password in response to a save.
             if r.save.is_some() {
@@ -466,6 +492,7 @@ impl Bridge {
                     .try_send(Zeroizing::new(br#"{"pending":true}"#.to_vec()));
             }
             self.request = Some(r);
+            app.show_window(cpui::Window::MAIN);
             app.focus_window(cpui::Window::MAIN);
         }
         Ok(())
@@ -480,6 +507,7 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let req = Request {
             origin: "https://example.org".into(),
+            inline: None,
             save: None,
             passkey: Some(crate::passkey::fixture()),
             until: Instant::now(),
@@ -493,6 +521,7 @@ mod tests {
     fn origins() {
         let req = Request {
             origin: "https://example.org".into(),
+            inline: None,
             save: None,
             passkey: None,
             until: Instant::now() + Duration::from_secs(5),
@@ -523,6 +552,7 @@ mod tests {
     fn save_update_and_reject_wrong_targets() -> Result<()> {
         let mut req = Request {
             origin: "https://login.example.org".into(),
+            inline: None,
             save: Some(Save {
                 username: "alice".into(),
                 password: "new-password".into(),

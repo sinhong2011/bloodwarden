@@ -1,0 +1,61 @@
+//! Local, same-executable control channel. Only allow commands with non-secret replies.
+use super::*;
+use crate::desktop::{Command, Event};
+use std::sync::mpsc::Sender;
+fn endpoint() -> Result<String> {
+    // Isolate side-by-side installations. check_peer also verifies both process images.
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    std::env::current_exe()?.hash(&mut h);
+    Ok(format!(r"\\.\pipe\Cwarden.Control.{:x}", h.finish()))
+}
+pub fn client(cmd: &str) -> Result<String> {
+    let mut p = File::options()
+        .read(true)
+        .write(true)
+        .custom_flags(SECURITY_SQOS_PRESENT)
+        .open(endpoint()?)
+        .context("Start the matching Cwarden.exe first")?;
+    check_peer(&p, false)?;
+    send(&mut p, cmd.as_bytes())?;
+    let result = String::from_utf8(frame(&mut p, 1024)?.to_vec())?;
+    ensure!(!result.starts_with("error"), "{result}");
+    Ok(result)
+}
+pub fn listen(tx: Sender<Event>, wake: cpui::Waker) -> Result<()> {
+    let mut file = pipe(&endpoint()?)?;
+    std::thread::spawn(move || {
+        loop {
+            let h = file.as_raw_handle();
+            if unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) } == 0
+                && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED
+            {
+                break;
+            }
+            let mut request = || -> Result<String> {
+                check_peer(&file, true)?;
+                let cmd = match frame(&mut file, 32)?.as_slice() {
+                    b"status" => Command::Status,
+                    b"lock" => Command::Lock,
+                    b"sync" => Command::Sync,
+                    b"show" => Command::Show,
+                    b"hide" => Command::Hide,
+                    b"palette" => Command::Palette,
+                    _ => bail!("unknown command"),
+                };
+                let (reply, rx) = mpsc::sync_channel(1);
+                tx.send(Event(cmd, Some(reply)))
+                    .map_err(|_| anyhow::anyhow!("closed"))?;
+                wake.wake();
+                Ok(rx.recv_timeout(Duration::from_secs(4))?)
+            };
+            if let Ok(reply) = request()
+                && send(&mut file, reply.as_bytes()).is_ok()
+            {
+                unsafe { FlushFileBuffers(h) };
+            }
+            unsafe { DisconnectNamedPipe(h) };
+        }
+    });
+    Ok(())
+}

@@ -64,85 +64,162 @@
   });
 
 
+  const en=chrome.i18n.getUILanguage().toLowerCase().startsWith("en");
+  const t=(zh,english)=>en?english:zh;
   let current=null;
   function hide(){
-    current?.host.remove();
+    if(!current)return;
+    clearTimeout(current.timer);
+    current.host.remove();
     current=null;
   }
   function show(input){
-    if (current?.input===input) return;
+    if (current?.input===input)return;
     hide();
-    const form=input.form;
-    const group=fields(form);
-    if(!group?.password || (group.name!==input && group.password!==input))return;
+    const form=input.form, group=fields(form);
+    if (!group?.password || (group.name!==input && group.password!==input))return;
     const {name,password}=group;
     const href=location.href;
     const host=document.createElement("div");
-    host.style.cssText="all:initial!important;position:fixed!important;z-index:2147483647!important;width:26px!important;height:26px!important;";
+    host.style.cssText="all:initial!important;position:fixed!important;z-index:2147483647!important;width:26px!important;height:26px!important;overflow:visible!important;margin:0!important;padding:0!important;inset:auto!important;";
     const root=host.attachShadow({mode:"closed"});
     const css=document.createElement("style");
     css.textContent=`
-      *{box-sizing:border-box;font:13px/1.45 "Segoe UI","Microsoft JhengHei",sans-serif}
-      button{padding:0;cursor:pointer;display:grid;place-items:center;background:#23272e;
-        width:26px;height:26px;border:1px solid #475364;border-radius:7px;color:#86b9fb}
-      button:hover,button:focus-visible{background:#2c4468;outline:2px solid #78aef2;outline-offset:1px}
-      button:disabled{opacity:.8}
-      aside{position:fixed;padding:12px 14px;background:#1b1e24;color:#d4d8df;border:1px solid #343941;
-        border-radius:10px;width:min(290px,94vw);box-shadow:0 8px 28px #0004;pointer-events:none}
-      b{display:block;color:#90bdf5;font-weight:600;margin-bottom:3px}
-      small{display:block;margin-top:5px;font-size:12px;color:#aab4c2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      *{box-sizing:border-box;font:13px/1.4 "Segoe UI","Microsoft JhengHei",sans-serif}
+      button{cursor:pointer;background:transparent;border:none;color:inherit;padding:0}
+      .key{width:26px;height:26px;display:grid;place-items:center;background:#23272e;
+        border:1px solid #475364;border-radius:7px;color:#86b9fb}
+      .key:hover,.key:focus-visible,.key[aria-expanded=true]{background:#2c4468;outline:2px solid #78aef2;outline-offset:1px}
+      aside{position:fixed;background:#1b1e24;color:#d4d8df;border:1px solid #414956;border-radius:12px;
+        box-shadow:0 10px 32px #080d1838,0 2px 6px #080d1824;overflow:hidden}
+      header,footer{display:flex;align-items:center;gap:8px;padding:10px 13px}
+      header{border-bottom:1px solid #343941}
+      strong{font-weight:600;color:#90bdf5}
+      small,footer{color:#a5b0c0;font-size:12px}
+      small,b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      header small{flex:1;text-align:right;direction:ltr}
+      section{padding:5px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#495364 transparent}
+      .entry{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px;border-radius:8px}
+      .entry:hover,.entry[aria-selected=true],.entry:focus-visible{background:#2c4468;color:#fff;outline:none}
+      i{display:grid;place-items:center;border-radius:8px;background:#293b56;color:#99c7ff;width:32px;height:32px;font-weight:600}
+      .entry span{min-width:0;flex:1}
+      b{font-size:14px;font-weight:600;unicode-bidi:plaintext}
+      em{font-size:14px;color:#efce79;padding-right:6px}
+      footer{border-top:1px solid #343941;padding:7px 13px;font-size:11px;justify-content:space-between}
+      footer button{color:#99c7ff;font-size:12px}
+      footer button:hover{text-decoration:underline}
+      p{margin:8px;line-height:1.55}
     `;
-    const key=document.createElement("button");
-    key.type="button";key.setAttribute("aria-label","使用 Cwarden 填入帳號與密碼");
+    const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
+    const key=el("button");
+    key.className="key";key.type="button";key.setAttribute("aria-label",t("選擇 Cwarden 帳號","Choose a Cwarden login"));
+    key.setAttribute("aria-haspopup","listbox");
+    key.setAttribute("aria-expanded","false");
     key.innerHTML='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M14 14a6 6 0 1 0-4-4L3 17v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/></svg>';
-    const card=document.createElement("aside"),heading=document.createElement("b"),text=document.createElement("span"),site=document.createElement("small");
-    heading.textContent="Cwarden";site.textContent=location.host;card.hidden=true;
-    card.setAttribute("role","status");card.append(heading,text,site);
-    root.append(css,key,card);document.documentElement.append(host);
+    const card=el("aside"), head=el("header"),list=el("section"),foot=el("footer");
+    card.hidden=true;
+    head.append(el("strong","Cwarden"),el("small",location.host));
+    const fallback=el("button",t("桌面選擇","Use desktop"));
+    fallback.type="button";
+    foot.append(el("span",t("↑↓ 選擇   Enter 填入   Esc 關閉","↑↓ Select   Enter Fill   Esc Close")),fallback);
+    list.setAttribute("role","listbox");
+    list.setAttribute("aria-label",key.getAttribute("aria-label"));
+    list.setAttribute("aria-live","polite");
+    card.append(head,list,foot);
+    root.append(css,key,card);
+    if(host.showPopover)host.popover="manual";
+    document.documentElement.append(host);
+    host.showPopover?.();
     const state=current={input,host};
+    let choices=[],shown=[],at=-1,pending=false,epoch=0;
     function valid(){
-      if(current!==state || href!==location.href || !host.isConnected)return false;
+      if(current!==state || href!==location.href || !host.isConnected ||
+        (host.showPopover&&!host.matches(":popover-open")))return false;
       const now=fields(form);
       return now?.password===password && now.name===name;
     }
     function place(){
       if(current!==state)return;
-      const rect=input.getBoundingClientRect();
-      if(!valid() || rect.width<81 || rect.height<24 || rect.bottom<=0 || rect.top>=innerHeight){hide();return;}
-      host.style.setProperty("left",Math.round(rect.right-34)+"px","important");
-      host.style.setProperty("top",Math.round(rect.top+(rect.height-26)/2)+"px","important");
-      if(!card.hidden){
-        const side=rect.right+card.offsetWidth+16<=innerWidth;
-        const above=rect.top>card.offsetHeight+12;
-        card.style.left=(side?rect.right+8:Math.max(6,Math.min(innerWidth-card.offsetWidth-6,rect.right-card.offsetWidth)))+"px";
-        card.style.top=(side?Math.max(6,Math.min(innerHeight-card.offsetHeight-6,rect.top)):
-          above?rect.top-card.offsetHeight-6:rect.bottom+6)+"px";
-      }
+      const r=input.getBoundingClientRect();
+      if(!valid() || r.width<81 || r.height<24 || r.bottom<=0 || r.top>=innerHeight){hide();return;}
+      host.style.setProperty("left",Math.round(r.right-34)+"px","important");
+      host.style.setProperty("top",Math.round(r.top+(r.height-26)/2)+"px","important");
+      if(card.hidden)return;
+      const width=Math.min(innerWidth-16,Math.max(312,Math.min(428,r.width)));
+      const below=innerHeight-r.bottom-14,above=r.top-14;
+      const up=below<Math.min(315,85+list.scrollHeight) && above>below;
+      card.style.width=width+"px";
+      list.style.maxHeight=Math.max(60,Math.min(244,(up?above:below)-78))+"px";
+      card.style.left=Math.max(8,Math.min(innerWidth-width-8,r.left))+"px";
+      card.style.top=(up?Math.max(6,r.top-card.offsetHeight-6):r.bottom+6)+"px";
     }
     state.place=place;
-    function status(message){text.textContent=message;card.hidden=false;place();}
-    key.onpointerdown=e=>e.preventDefault();
-    key.onmouseenter=()=>{if(!key.disabled)status("點選或按 Alt + ↓，在桌面選擇帳號");};
-    key.onmouseleave=()=>{if(!key.disabled)card.hidden=true;};
-    key.onfocus=key.onmouseenter;
-    key.onblur=key.onmouseleave;
-    async function fill(){
-      if(!valid() || key.disabled)return;
-      const oldName=name?.value;
-      let changed=false;
-      const changedByUser=event=>{if(event.isTrusted && (event.target===name || event.target===password)) changed=true;};
-      document.addEventListener("input",changedByUser,true);
-      key.disabled=true;
-      status("請在桌面選擇帳號並確認填入");
-      const answer=await chrome.runtime.sendMessage({kind:"fill"}).catch(()=>null);
-      document.removeEventListener("input",changedByUser,true);
-      if(!valid() || changed){if(current===state)hide();return;}
-      if(!answer?.password){
-        status("未填入。請確認 Cwarden 已解鎖且已啟用瀏覽器連線。");
-        setTimeout(()=>{if(current===state)hide();},4000);
-        return;
+    function message(text){
+      shown=[];at=-1;list.replaceChildren(el("p",text));place();
+    }
+    function failed(status){
+      const messages={
+        locked:t("保險庫已鎖定，請先在 Cwarden 解鎖。","Unlock your vault in Cwarden first."),
+        expired:t("清單已過期，請重新開啟。","List expired. Reopen to refresh."),
+        busy:t("保險庫忙碌中，請稍後再試。","Vault busy. Try again shortly.")
+      };
+      message(messages[status]||t("請開啟 Cwarden 並確認瀏覽器連線。","Open Cwarden and check the browser connection."));
+    }
+    function highlight(n){
+      at=n;
+      for(const [i,row] of [...list.children].entries())row.setAttribute("aria-selected",String(at===i));
+      const item=list.children[n];
+      if(item.offsetTop<list.scrollTop+list.offsetTop)list.scrollTop=item.offsetTop-list.offsetTop;
+      else if(item.offsetTop+item.offsetHeight>list.scrollTop+list.offsetTop+list.clientHeight)
+        list.scrollTop=item.offsetTop+item.offsetHeight-list.offsetTop-list.clientHeight;
+    }
+    function render(filter=""){
+      at=-1;list.replaceChildren();
+      shown=choices.filter(c=>(c.username+" "+c.title).toLowerCase().includes(filter.trim().toLowerCase()));
+      if(!shown.length)return message(t("沒有相符的登入資料","No matching logins"));
+      for(const entry of shown){
+        const row=el("button"),labels=el("span");
+        row.className="entry";row.type="button";row.tabIndex=-1;
+        row.setAttribute("role","option");row.setAttribute("aria-selected","false");
+        const primary=entry.username||entry.title||t("未命名","Untitled");
+        labels.append(el("b",primary),el("small",entry.username?entry.title:location.hostname));
+        row.append(el("i",Array.from(primary)[0].toUpperCase()),labels);
+        if(entry.favorite)row.append(el("em","★"));
+        row.onclick=e=>{if(e.isTrusted && e.target.closest("button")===row)select(entry);};
+        list.append(row);
       }
-      if(name?.value!==oldName){hide();return;}
+      place();
+    }
+    function collapse(){
+      ++epoch;clearTimeout(state.timer);card.hidden=true;key.setAttribute("aria-expanded","false");
+      choices=[];shown=[];at=-1;list.replaceChildren();
+    }
+    async function open(){
+      if(!valid() || pending || !card.hidden)return;
+      const seq=++epoch;
+      key.setAttribute("aria-expanded","true");
+      card.hidden=false;
+      message(t("正在尋找帳號…","Finding logins…"));
+      state.timer=setTimeout(collapse,30000);
+      const answer=await chrome.runtime.sendMessage({kind:"list"}).catch(()=>null);
+      if(seq!==epoch || !valid())return;
+      if(answer?.status!=="ok")return failed(answer?.status);
+      choices=answer.rows;
+      foot.firstChild.textContent=answer.more?t("更多帳號請用桌面選擇","More accounts on desktop"):t("↑↓ 選擇   Enter 填入   Esc 關閉","↑↓ Select   Enter Fill   Esc Close");
+      render();
+    }
+    async function select(entry){
+      if(pending||!valid()||card.hidden || (entry&&!shown.includes(entry)))return;
+      const oldName=name?.value,seq=++epoch;
+      pending=true;clearTimeout(state.timer);
+      message(entry?t("正在填入…","Filling…"):t("請在桌面選擇帳號","Choose a login in Cwarden"));
+      const answer=await chrome.runtime.sendMessage(entry?{kind:"pick",token:entry.token}:{kind:"fill"}).catch(()=>null);
+      pending=false;
+      if(seq!==epoch||!valid()||oldName!==name?.value)return;
+      if(!answer?.password){
+        failed(answer?.status);
+        state.timer=setTimeout(collapse,5000);return;
+      }
       const set=(el,value)=>{
         edited.delete(el);
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,value);
@@ -150,13 +227,30 @@
         el.dispatchEvent(new Event("change",{bubbles:true}));
       };
       if(name && answer.username)set(name,answer.username);
-      if(valid() && (!name || !answer.username || name.value===answer.username)){
-        set(password,answer.password);
-      }
+      if(valid() && seq===epoch && (!name || !answer.username || name.value===answer.username))set(password,answer.password);
       hide();
     }
-    state.fill=fill;
-    key.onclick=e=>{if(e.isTrusted)fill();};
+    root.addEventListener("pointerdown",e=>{if(e.target.closest("button"))e.preventDefault();});
+    fallback.onclick=e=>{if(e.isTrusted)select(null);};
+    key.onclick=e=>{if(e.isTrusted){if(card.hidden)open();else collapse();}};
+    state.open=open;
+    state.edit=target=>{
+      if(pending || target===password)collapse();
+      else if(target===name && !card.hidden && choices.length)render(name.value);
+    };
+    state.handle=e=>{
+      if(e.key==="Escape"){collapse();return;}
+      if(e.target!==input)return;
+      if(e.key==="Tab"){collapse();return;}
+      if(e.altKey && e.key==="ArrowDown"){e.preventDefault();open();return;}
+      if(card.hidden||pending||!shown.length)return;
+      if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+        e.preventDefault();e.stopImmediatePropagation();
+        highlight(e.key==="ArrowDown"?(at+1)%shown.length:(at<=0?shown.length-1:at-1));
+      }else if(e.key==="Enter" && at>=0){
+        e.preventDefault();e.stopImmediatePropagation();select(shown[at]);
+      }
+    };
     place();
   }
   on(document,"focusin",e=>{
@@ -166,17 +260,22 @@
   on(document,"pointerdown",e=>{
     if(e.target!==current?.host && e.target!==current?.input)hide();
   });
+  on(document,"click",e=>{
+    if(!e.isTrusted || !(e.target instanceof HTMLInputElement))return;
+    if(e.target===current?.input || document.activeElement===e.target){
+      show(e.target);current?.open();
+    }
+  });
+  on(document,"input",e=>{if(e.isTrusted)current?.edit(e.target);});
   on(document,"keydown",e=>{
     if(!e.isTrusted)return;
-    if(e.key==="Enter" && e.target.form)attempted(e.target.form);
-    if(e.key==="Escape"){hide();return;}
-    if(e.altKey && e.code==="ArrowDown" && current?.input===e.target){
-      e.preventDefault();current.fill();
-    }
+    current?.handle(e);
+    if(!e.defaultPrevented && e.key==="Enter" && e.target.form)attempted(e.target.form);
   });
   on(window,"scroll",()=>current?.place());
   on(window,"resize",()=>current?.place());
   on(window,"pagehide",hide);
+  on(document,"visibilitychange",()=>{if(!available())hide();});
   const observer=new MutationObserver(()=>{if(current&&!current.input.isConnected)hide();});
   observer.observe(document.documentElement,{childList:true,subtree:true});
   const stop=message=>{

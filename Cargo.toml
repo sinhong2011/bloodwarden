@@ -1,7 +1,8 @@
 [package]
 name = "cwarden"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
+default-run = "cwarden"
 rust-version = "1.93"
 license = "GPL-3.0-only"
 publish = false
@@ -27,7 +28,7 @@ serde = { version = "1", features = ["derive"] }
 ciborium = "0.2"
 windows = { version = "0.62", features = ["Security_Credentials_UI","Win32_System_WinRT","Win32_Security_Cryptography","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging"] }
 windows-future = "0.3"
-windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Pipes","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Pipes","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_System_LibraryLoader","Win32_Graphics_Gdi"] }
 
 keepass = { version = "=0.18.9", features = ["save_kdbx4"] }
 tempfile = "3"

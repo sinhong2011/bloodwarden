@@ -5,11 +5,15 @@ mod background;
 mod bridge;
 mod cache;
 mod chrome;
+mod desktop;
 mod fuzzy;
 mod hello;
+mod lang;
 mod local;
+mod palette;
 mod passkey;
 mod tools;
+mod tray;
 mod v2;
 mod vault;
 mod view;
@@ -192,9 +196,9 @@ impl Backend {
     }
     fn label(&self) -> &'static str {
         match self {
-            Self::Local(_) => "KeePass · 本機 KDBX",
-            Self::Remote(s) if v2::active(&s.key) => "V2 · 帳戶證明已驗證",
-            _ => "V1 · 傳統欄位加密",
+            Self::Local(_) => crate::lang::tr("KeePass · 本機 KDBX"),
+            Self::Remote(s) if v2::active(&s.key) => crate::lang::tr("V2 · 帳戶證明已驗證"),
+            _ => crate::lang::tr("V1 · 傳統欄位加密"),
         }
     }
 }
@@ -205,6 +209,8 @@ struct Connection {
 }
 type Job = anyhow::Result<(Connection, Option<Uuid>)>;
 struct Cwarden {
+    desktop: desktop::Desktop,
+    palette: Option<palette::Palette>,
     ticker: Option<Arc<()>>,
     auto_sync: bool,
     logo: Bitmap,
@@ -241,6 +247,8 @@ impl Cwarden {
     fn new() -> Self {
         Self {
             tabs: vec![],
+            desktop: Default::default(),
+            palette: None,
             ticker: None,
             auto_sync: true,
             index: 0,
@@ -274,6 +282,8 @@ impl Cwarden {
         }
     }
     fn lock(&mut self) {
+        self.palette = None;
+        self.bridge.clear_picker();
         for t in &mut self.tabs {
             t.lock();
         }
@@ -327,13 +337,13 @@ impl Cwarden {
                     .iter()
                     .any(|t| t.server == 4 && t.local.path.canonicalize().is_ok_and(|p| p == path))
             {
-                self.error = "這個保險庫已在其他分頁開啟".into();
+                self.error = crate::lang::tr("這個保險庫已在其他分頁開啟").into();
                 return;
             }
             let pass = Zeroizing::new(std::mem::take(&mut self.password));
             let confirm = Zeroizing::new(std::mem::take(&mut self.confirm));
             if form.create && confirm != pass {
-                self.error = "兩次主密碼不一致".into();
+                self.error = crate::lang::tr("兩次主密碼不一致").into();
                 return;
             }
             self.spawn(move || {
@@ -355,7 +365,7 @@ impl Cwarden {
                 && (t.server != 1 || self.custom.trim() == t.custom.trim())
                 && (t.locked || t.connection.is_some())
         }) {
-            self.error = "這個帳號已在其他分頁開啟".into();
+            self.error = crate::lang::tr("這個帳號已在其他分頁開啟").into();
             return;
         }
         let server = self.address();
@@ -386,12 +396,14 @@ impl Cwarden {
         self.watch.probe = None;
         self.watch.keep_draft = matches!(change, Change::RefreshDraft(..));
         self.notice = match &change {
-            Change::Files(_, attachments::Operation::Export(..)) => Some("已匯出未加密的附件"),
-            Change::Files(..) => Some("已更新附件"),
-            Change::RefreshDraft(..) => Some("已載入其他變更並保留草稿"),
-            Change::Sync if self.watch.automatic => Some("已載入外部變更"),
+            Change::Files(_, attachments::Operation::Export(..)) => {
+                Some(crate::lang::tr("已匯出未加密的附件"))
+            }
+            Change::Files(..) => Some(crate::lang::tr("已更新附件")),
+            Change::RefreshDraft(..) => Some(crate::lang::tr("已載入其他變更並保留草稿")),
+            Change::Sync if self.watch.automatic => Some(crate::lang::tr("已載入外部變更")),
             Change::Sync => None,
-            _ if c.vault.local => Some("已儲存 · 備份已建立"),
+            _ if c.vault.local => Some(crate::lang::tr("已儲存 · 備份已建立")),
             _ => None,
         };
         let session = c.session.clone();
@@ -453,7 +465,7 @@ impl Cwarden {
                 }
                 Ok(Ok(ticket)) => {
                     self.ticket = Some(Arc::new(ticket));
-                    ui.toast("Windows Hello 已啟用").success();
+                    ui.toast(crate::lang::tr("Windows Hello 已啟用")).success();
                 }
                 Ok(Err(e)) => self.error = e.to_string(),
                 Err(_) => self.error = "Windows Hello 未完成".into(),
@@ -475,13 +487,13 @@ impl Cwarden {
         {
             match rx
                 .try_recv()
-                .map_err(|_| anyhow::anyhow!("驗證未完成"))
+                .map_err(|_| anyhow::anyhow!(crate::lang::tr("驗證未完成")))
                 .and_then(|reply| request.finish(reply))
             {
-                Ok(()) => self.notice = Some("已回覆通行金鑰請求"),
+                Ok(()) => self.notice = Some(crate::lang::tr("已回覆通行金鑰請求")),
                 Err(e) => {
                     self.error = e.to_string();
-                    self.notice = Some("請回到網站重試");
+                    self.notice = Some(crate::lang::tr("請回到網站重試"));
                 }
             }
         }
@@ -498,9 +510,9 @@ impl Cwarden {
                     ui.toast(if let Some(notice) = self.notice.take() {
                         notice
                     } else if c.vault.local {
-                        "已重新讀取 KeePass 檔案"
+                        crate::lang::tr("已重新讀取 KeePass 檔案")
                     } else {
-                        "已與伺服器同步"
+                        crate::lang::tr("已與伺服器同步")
                     })
                     .success();
                 }
@@ -544,11 +556,15 @@ impl Cwarden {
     }
 }
 impl App for Cwarden {
+    fn close_requested(&mut self, _window: cpui::Window) -> bool {
+        !self.desktop.defer_close()
+    }
     fn update(&mut self, app: &mut cpui::AppControl<'_>) {
         if app.windows().is_empty() {
             app.quit();
             return;
         }
+        self.desktop_events(app);
         self.tick(app);
         let accept = self
             .connection
@@ -560,11 +576,12 @@ impl App for Cwarden {
             && !self.watch.stale
             && !self.watch.checking
             && !self.tab_list
+            && self.palette.is_none()
             && self.last.elapsed() < Duration::from_secs(300);
         if let Err(e) = self.bridge.update(
             app,
             accept,
-            self.connection.as_ref().map(|c| c.vault.as_ref()),
+            self.connection.as_ref().map(|c| &c.vault),
             self.connection
                 .as_ref()
                 .is_some_and(|c| !c.session.offline()),
@@ -602,11 +619,29 @@ impl App for Cwarden {
                 }
             }
         }
+        if ui.shortcut_pressed(Shortcut::command('k')) {
+            if self.palette.is_some() {
+                self.palette = None;
+            } else {
+                self.open_palette();
+            }
+        }
+        if self.desktop.tray.is_some() && self.idle() && ui.shortcut_pressed(Shortcut::command('h'))
+        {
+            self.browser.reveal = false;
+            self.palette = None;
+            self.clipboard.clear(true);
+            ui.hide_window();
+        }
         self.watch_file(ui);
         ui.set_title(self.title());
         ui.column().fill().gap(0).children(|ui| {
             self.titlebar(ui);
             ui.key(self.epoch, |ui| {
+                if self.palette.is_some() {
+                    self.command_menu(ui);
+                    return;
+                }
                 if self.tab_list {
                     self.tab_picker(ui);
                     return;
@@ -707,7 +742,23 @@ fn main() -> Result<(), cpui::Error> {
         bridge::native(&arg);
         return Ok(());
     }
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|s| s == "--cli") {
+        let command = args.get(2).and_then(|s| s.to_str()).unwrap_or_default();
+        match bridge::control::client(command) {
+            Ok(response) => println!("{response}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if args.len() == 1 && bridge::control::client("show").is_ok() {
+        return Ok(());
+    }
     let mut app = Cwarden::new();
+    app.desktop.init();
     if let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from)
         && path
             .extension()
@@ -720,7 +771,11 @@ fn main() -> Result<(), cpui::Error> {
         .decorations(false)
         .size(1190, 800)
         .min_size(960, 640)
-        .locale(Locale::zh_tw())
+        .locale(if lang::english() {
+            Locale::en()
+        } else {
+            Locale::zh_tw()
+        })
         .themes(theme(false), theme(true))
         .icon(app.logo.clone());
     cpui::run(options, app)
@@ -1074,6 +1129,27 @@ mod tests {
         assert!(h.app.connection.is_some(), "{}", h.app.error);
         h.frame();
         snapshot(&h, "vault");
+        h.shortcut(Shortcut::command('k'));
+        h.frame();
+        h.frame();
+        assert!(h.app.palette.is_some());
+        snapshot(&h, "palette");
+        h.type_text("ghb");
+        h.frame();
+        h.key(cpui::Key::Enter);
+        h.frame();
+        assert!(h.app.palette.is_none());
+        assert_eq!(
+            h.app
+                .connection
+                .as_ref()
+                .unwrap()
+                .vault
+                .get(h.app.browser.selected.unwrap())
+                .unwrap()
+                .name,
+            "GitHub"
+        );
         h.shortcut(Shortcut::command('w'));
         h.frame();
         assert!(h.app.locked && h.app.connection.is_none());

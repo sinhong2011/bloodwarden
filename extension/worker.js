@@ -1,3 +1,5 @@
+const localize = (zh, en) => chrome.i18n?.getUILanguage()?.toLowerCase().startsWith("en") ? en : zh;
+
 // Runs only in the top-level document after a toolbar click. No storage.
 function loginForm(href, credentials) {
   const valid = () => location.href === href && location.protocol === "https:" &&
@@ -58,12 +60,12 @@ chrome.action.onClicked.addListener(async tab => {
     chrome.action.setBadgeText({tabId, text}),
     chrome.action.setTitle({tabId, title})
   ]).catch(() => {});
-  await status("…", "請在 Cwarden 確認網站與帳號");
+  await status("…", localize("請在 Cwarden 確認網站與帳號","Confirm the site and login in Cwarden"));
   try {
     await fill(tab);
-    await status("✓", "已填入，請自行確認後送出");
+    await status("✓", localize("已填入，請自行確認後送出","Filled. Review before submitting."));
   } catch {
-    await status("!", "未填入。請檢查 HTTPS 登入欄、桌面連線與解鎖狀態");
+    await status("!", localize("未填入。請檢查 HTTPS 登入欄、桌面連線與解鎖狀態","Could not fill. Check the HTTPS form, desktop connection and vault lock."));
   }
 });
 
@@ -203,10 +205,10 @@ async function passkey(tab) {
 
 if (chrome.contextMenus) {
   chrome.runtime.onInstalled.addListener(()=>{
-    for(const [id,title] of [["fields-on","在此網站啟用欄位填入與儲存提示"],["fields-off","在此網站停用欄位填入與儲存提示"]]){
+    for(const [id,title] of [["fields-on",localize("在此網站啟用欄位填入與儲存提示","Enable inline fill and save prompts on this site")],["fields-off",localize("在此網站停用欄位填入與儲存提示","Disable inline fill and save prompts on this site")]]){
       chrome.contextMenus.create({id,title,contexts:["page","link","selection","editable","action"],documentUrlPatterns:["https://*/*"]});
     }
-    chrome.contextMenus.create({id:"passkey", title:"本頁使用 Cwarden 通行金鑰",
+    chrome.contextMenus.create({id:"passkey", title:localize("本頁使用 Cwarden 通行金鑰","Use a Cwarden passkey on this page"),
       contexts:["page","link","selection","editable","action"], documentUrlPatterns:["https://*/*"]});
   });
   chrome.contextMenus.onClicked.addListener(async (info,tab)=>{
@@ -218,19 +220,19 @@ if (chrome.contextMenus) {
       const enable=info.menuItemId==="fields-on";
       try {
         await siteAccess(tab,enable);
-        await status(enable?"ON":"","欄位填入與儲存提示已"+(enable?"啟用":"停用"));
+        await status(enable?"ON":"",localize("欄位填入與儲存提示已"+(enable?"啟用":"停用"),enable?"Inline fill and save prompts enabled":"Inline fill and save prompts disabled"));
       } catch {
-        await status("!","未變更欄位設定，請檢查此網站的存取權限");
+        await status("!",localize("未變更欄位設定，請檢查此網站的存取權限","Check site access permissions and try again."));
       }
       return;
     }
     if(info.menuItemId!=="passkey")return;
-    await status("PK","請在 60 秒內啟動網站的通行金鑰登入或註冊");
+    await status("PK",localize("請在 60 秒內啟動網站的通行金鑰登入或註冊","Start passkey sign-in or registration within 60 seconds."));
     try {
       await passkey(tab);
-      await status("✓","已回覆網站，請確認網站結果");
+      await status("✓",localize("已回覆網站，請確認網站結果","Response sent. Check the result on the site."));
     } catch {
-      await status("!","通行金鑰未完成，請確認連線後再試");
+      await status("!",localize("通行金鑰未完成，請確認連線後再試","Passkey request incomplete. Check the connection and try again."));
     }
   });
 }
@@ -289,18 +291,36 @@ async function fieldRequest(message,sender) {
       {origin,save:{username,password,change:change===true}});
     return {pending:reply?.pending===true};
   }
-  if (message.kind!=="fill") throw Error();
-  const answer=await chrome.runtime.sendNativeMessage("com.cwarden.bridge",{origin});
-  const current=await chrome.tabs.get(sender.tab.id);
-  if (!current.active || current.url!==sender.url || answer?.origin!==origin ||
-      !answer.password || !await enabled()) throw Error();
+  if (!["list","pick","fill"].includes(message.kind)) throw Error();
+  const current=async()=>{
+    const tab=await chrome.tabs.get(sender.tab.id);
+    return tab.active && tab.url===sender.url && await enabled();
+  };
+  if (!await current()) throw Error();
+  const request={origin};
+  if (message.kind!=="fill") {
+    request.inline={action:message.kind,document:sender.documentId};
+    if (message.kind==="pick") {
+      if (!/^[a-f0-9-]{36}$/i.test(message.token)) throw Error();
+      request.inline.token=message.token;
+    }
+  }
+  const answer=await chrome.runtime.sendNativeMessage("com.cwarden.bridge",request);
+  if (!await current() || answer?.origin!==origin) throw Error();
+  if (["locked","busy","expired"].includes(answer.status)) return {status:answer.status};
+  if (message.kind==="list") {
+    if (answer.status!=="ok" || !Array.isArray(answer.rows)) throw Error();
+    return {status:"ok",more:!!answer.more,rows:answer.rows.map(({token,username,title,favorite})=>
+      ({token,username,title,favorite}))};
+  }
+  if (!answer.password) throw Error();
   // The runtime response is delivered only to the original content script.
   return {username:answer.username,password:answer.password};
 }
 if (chrome.runtime.onMessage) {
   chrome.permissions.onRemoved.addListener(({origins})=>{if(origins) revokeSites(origins).catch(()=>{});});
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
-    if (!["fill","save"].includes(message?.kind)) return;
+    if (!["fill","save","list","pick"].includes(message?.kind)) return;
     fieldRequest(message,sender).then(reply,()=>reply(null));
     return true;
   });

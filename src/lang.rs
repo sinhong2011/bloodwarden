@@ -1,0 +1,447 @@
+//! Interface strings only. Never translate user-entered names or vault contents.
+use std::sync::atomic::{AtomicBool, Ordering};
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+pub fn english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
+pub fn set(en: bool) {
+    ENGLISH.store(en, Ordering::Relaxed)
+}
+pub fn tr(value: &str) -> &str {
+    if !english() {
+        return value;
+    }
+    match value {
+        "編輯項目" => "Edit item",
+        "新增資料夾" => "New folder",
+        "所有項目" => "All items",
+        "我的最愛" => "Favorites",
+        "通行金鑰" => "Passkeys",
+        "附件" => "Attachments",
+        "動態驗證碼" => "Verification codes",
+        "密碼健檢" => "Password health",
+        "密碼產生器" => "Generator",
+        "解鎖與瀏覽器" => "Settings",
+        "垃圾桶" => "Trash",
+        "封存" => "Archive",
+        "共用保險庫" => "Shared vault",
+        "個人保險庫" => "Personal vault",
+        "開啟保險庫" => "Open vault",
+        "登入或選擇檔案" => "Sign in or choose a file",
+        "切換側欄  Ctrl+B" => "Toggle sidebar  Ctrl+B",
+        "所有保險庫" => "All vaults",
+        "鎖定保險庫" => "Lock vault",
+        "關閉分頁" => "Close tab",
+        "鎖定並保留此保險庫  Ctrl+W" => "Lock and keep this vault  Ctrl+W",
+        "關閉分頁  Ctrl+W" => "Close tab  Ctrl+W",
+        "開啟另一個保險庫  Ctrl+T" => "Open another vault  Ctrl+T",
+        "選擇保險庫" => "Choose vault",
+        "最小化" => "Minimize",
+        "還原視窗" => "Restore window",
+        "最大化" => "Maximize",
+        "關閉視窗" => "Close window",
+        "開啟另一個保險庫" => "Open another vault",
+        "返回" => "Back",
+        "解鎖" => "Unlock",
+        "切換" => "Switch",
+        "關閉此分頁" => "Close tab",
+        "Ctrl+1–9 切換分頁     Ctrl+L 鎖定全部     閒置 5 分鐘自動鎖定" => {
+            "Ctrl+1–9 Switch tabs     Ctrl+L Lock all     Auto-lock after 5 minutes"
+        }
+        "處理中" => "Working",
+        "正在等待檔案更新" => "Waiting for file changes",
+        "自動同步" => "Auto-sync",
+        "自動同步已暫停" => "Auto-sync paused",
+        "同步中" => "Syncing",
+        "同步失敗 · 將重試" => "Sync failed · Retrying",
+        "編輯中 · 暫停同步" => "Editing · Sync paused",
+        "每 30 秒檢查伺服器版本" => "Check the server every 30 seconds",
+        "唯讀" => "Read-only",
+        "解鎖與瀏覽器設定" => "Settings",
+        "鎖定全部  Ctrl+L" => "Lock all  Ctrl+L",
+        "保險庫已鎖定" => "Vault locked",
+        "檔案無法存取，正在等待重新連線" => "File unavailable. Waiting to reconnect",
+        "檔案檢查中斷" => "File check interrupted",
+        "已鎖定  —  Cwarden" => "Locked  —  Cwarden",
+        "確認儲存密碼  —  Cwarden" => "Confirm save  —  Cwarden",
+        "確認通行金鑰  —  Cwarden" => "Confirm passkey  —  Cwarden",
+        "確認自動填入  —  Cwarden" => "Confirm autofill  —  Cwarden",
+        "開啟保險庫  —  Cwarden" => "Open vault  —  Cwarden",
+        " · 外部變更" => " · File changed",
+        " · 編輯中" => " · Editing",
+        " · 唯讀" => " · Read-only",
+        "自架伺服器" => "Self-hosted",
+        "保險庫來源" => "Vault source",
+        "本機檔案" => "Local files",
+        "線上帳戶" => "Online accounts",
+        "開發環境" => "Development",
+        "伺服器" => "Server",
+        "美國" => "US",
+        "歐洲" => "EU",
+        "自架" => "Custom",
+        "解鎖後繼續使用" => "Unlock to continue",
+        "本機 KDBX 檔案" => "Local KDBX file",
+        "Vaultwarden 本機測試環境" => "Local Vaultwarden test server",
+        "Bitwarden 或 Vaultwarden" => "Bitwarden or Vaultwarden",
+        "登入 Bitwarden 保險庫" => "Sign in to Bitwarden",
+        "伺服器網址" => "Server URL",
+        "本機開發專用  ·  127.0.0.1:18880" => "Local development only  ·  127.0.0.1:18880",
+        "電子郵件" => "Email",
+        "輸入 Kiri 測試帳號" => "Kiri test account",
+        "KeePass · 本機檔案" => "KeePass · Local file",
+        "使用 Windows Hello 解鎖" => "Unlock with Windows Hello",
+        "主密碼" => "Master password",
+        "確認主密碼" => "Confirm master password",
+        "允許編輯 KDBX 4（實驗性）" => "Allow editing KDBX 4 (experimental)",
+        "每次儲存會備份原檔，並將格式更新為 KDBX 4.1。" => {
+            "Each save backs up the original and updates to KDBX 4.1."
+        }
+        "驗證碼（選填）" => "Verification code (optional)",
+        "驗證碼" => "Code",
+        "6 位數驗證碼" => "6-digit code",
+        "驗證器" => "Authenticator",
+        "新裝置郵件" => "Device email",
+        "儲存或更新個人保險庫的加密離線副本" => {
+            "Keep an encrypted offline copy of my personal vault"
+        }
+        "建立 KeePass 保險庫" => "Create KeePass vault",
+        "開啟 KeePass" => "Open KeePass",
+        "重新登入" => "Sign in again",
+        "登入" => "Sign in",
+        "以主密碼離線開啟（唯讀）" => "Open offline with master password (read-only)",
+        "刪除此裝置的離線副本" => "Delete local offline copy",
+        "已移除本機副本" => "Local copy removed",
+        "無法移除本機副本" => "Could not remove local copy",
+        "關閉此保險庫並切換來源" => "Close this vault and switch source",
+        "閒置 5 分鐘後鎖定  ·  剪貼簿保留 30 秒" => {
+            "Auto-lock in 5 minutes  ·  Clipboard clears in 30 seconds"
+        }
+        "重新同步  Ctrl+R" => "Sync  Ctrl+R",
+        "外部檔案已變更。草稿仍在，已暫停儲存。" => {
+            "File changed outside Cwarden. Draft preserved, saving paused."
+        }
+        "外部檔案已變更，正在重新載入。" => "File changed. Reloading…",
+        "保留草稿並同步" => "Keep draft and sync",
+        "放棄變更並重讀" => "Discard draft and reload",
+        "重試" => "Retry",
+        "關閉提示" => "Dismiss",
+        "正在查閱個人保險庫的離線副本。鎖定後重新登入即可同步。" => {
+            "Viewing your offline personal vault. Lock and sign in again to sync."
+        }
+        "無法更新離線副本，請檢查本機儲存空間。" => {
+            "Could not update the offline copy. Check free disk space."
+        }
+        "資料夾名稱" => "Folder name",
+        "建立" => "Create",
+        "取消" => "Cancel",
+        "啟用後，鎖定時可用 Windows 的臉部、指紋或 PIN 驗證，重新開啟保險庫。關閉程式或登入過期後，請重新輸入主密碼。" => {
+            "Use your face, fingerprint or PIN to unlock this vault until you exit or the session expires."
+        }
+        "停用 Windows Hello" => "Disable Windows Hello",
+        "啟用 Windows Hello" => "Enable Windows Hello",
+        "請先連線登入以啟用此功能" => "Sign in online to enable this feature",
+        "瀏覽器自動填入與通行金鑰" => "Browser autofill and passkeys",
+        "先載入擴充套件，再從 HTTPS 網站的右鍵選單啟用需要的功能。" => {
+            "Load the extension, then right-click on an HTTPS site to enable features."
+        }
+        "欄位填入與儲存提示" => "Inline autofill and save prompts",
+        "允許此網站後，點欄位右側的鑰匙或按 Alt + ↓。送出表單後可在桌面確認儲存或更新密碼。" => {
+            "Allow the site, then choose a login below the field or press Alt + ↓. Confirm saves and password changes on desktop."
+        }
+        "選擇「本頁使用 Cwarden 通行金鑰」，再點網站的建立或登入按鈕。每次都需要 Windows Hello。" => {
+            "Choose “Use Cwarden passkey on this page”, then start registration or sign-in. Windows Hello is required each time."
+        }
+        "在 Chrome 或 Edge 擴充功能頁開啟開發人員模式，載入下方資料夾。只想填入一次時，可直接點工具列的 Cwarden。" => {
+            "Enable developer mode in Chrome or Edge and load this folder unpacked. Click Cwarden in the toolbar for one-time fill."
+        }
+        "停用瀏覽器連線" => "Disconnect browser",
+        "啟用 Chrome 與 Edge 連線" => "Connect Chrome and Edge",
+        "已更新瀏覽器設定" => "Browser settings updated",
+        "帳戶安全" => "Account security",
+        "自動同步已解鎖的線上保險庫（本次執行）" => {
+            "Auto-sync unlocked online vaults during this session"
+        }
+        "每 30 秒檢查一次。編輯期間與鎖定後暫停。" => {
+            "Checks every 30 seconds. Pauses while editing or locked."
+        }
+        "閒置 5 分鐘自動鎖定，或按 Ctrl+L 立即鎖定。" => {
+            "Locks after 5 minutes of inactivity. Press Ctrl+L to lock now."
+        }
+        "這裡還沒有項目" => "No items yet",
+        "沒有符合的項目" => "No results",
+        "新增項目" => "New item",
+        "清除搜尋" => "Clear search",
+        "項目" => "Items",
+        "保險庫" => "Vault",
+        "工具" => "Tools",
+        "管理" => "Manage",
+        "搜尋  Ctrl+F" => "Search  Ctrl+F",
+        "搜尋保險庫" => "Search vault",
+        "可使用 has:attachment、has:otp、is:favorite 或 #資料夾" => {
+            "Try has:attachment, has:otp, is:favorite or #folder"
+        }
+        "反轉排序" => "Reverse order",
+        "新增項目  Ctrl+N" => "New item  Ctrl+N",
+        "符合度" => "Relevance",
+        "隱藏機密欄位" => "Hide sensitive fields",
+        "顯示機密欄位" => "Show sensitive fields",
+        "移除最愛" => "Remove favorite",
+        "加入最愛" => "Add favorite",
+        "編輯" => "Edit",
+        "確認" => "Confirm",
+        "密碼" => "Password",
+        "複製密碼" => "Copy password",
+        "少於 12 個字元，且重複使用" => "Under 12 characters and reused",
+        "少於 12 個字元" => "Under 12 characters",
+        "在多個項目中使用" => "Reused across items",
+        "至少 12 個字元，未發現重複使用" => {
+            "At least 12 characters, no reuse detected"
+        }
+        "複製驗證碼" => "Copy code",
+        "無法產生驗證碼，請檢查金鑰格式" => {
+            "Could not generate a code. Check the secret format."
+        }
+        "此金鑰已過期或格式不支援" => "Expired or unsupported passkey",
+        "移除通行金鑰" => "Remove passkey",
+        "移除後可能無法登入。請先確認網站有其他登入方式。此操作不會撤銷網站上的登記。" => {
+            "You may lose access. Check for another sign-in method first. This does not revoke the website registration."
+        }
+        "確認移除金鑰" => "Confirm removal",
+        "筆記" => "Notes",
+        "密碼歷程" => "Password history",
+        "尚無筆記內容" => "No notes yet",
+        "此項目僅供檢視" => "This item is read-only",
+        "儲存" => "Save",
+        "項目類型" => "Item type",
+        "名稱" => "Name",
+        "項目名稱" => "Item name",
+        "產生新密碼" => "Generate password",
+        "無資料夾" => "No folder",
+        "資料夾" => "Folder",
+        "加入我的最愛" => "Favorite",
+        "欄位名稱" => "Field name",
+        "內容" => "Value",
+        "隱藏" => "Hidden",
+        "移除新欄位" => "Remove field",
+        "新增自訂欄位" => "Add custom field",
+        "請至少選擇一種字元" => "Select at least one character type",
+        "重新產生" => "Regenerate",
+        "小寫字母  a–z" => "Lowercase  a–z",
+        "大寫字母  A–Z" => "Uppercase  A–Z",
+        "數字  2–9" => "Digits  2–9",
+        "特殊符號  !@#$" => "Symbols  !@#$",
+        "略過容易混淆的字元，例如大寫 I、小寫 l 和數字 1。" => {
+            "Excludes ambiguous characters such as I, l and 1."
+        }
+        "KeePass 操作" => "KeePass action",
+        "開啟現有檔案" => "Open existing file",
+        "建立 KDBX 4.1" => "Create KDBX 4.1",
+        "選擇儲存位置" => "Choose save location",
+        "選擇 KDBX 檔案" => "Choose KDBX file",
+        "金鑰檔（選填）" => "Key file (optional)",
+        "移除金鑰檔" => "Remove key file",
+        "更新已儲存的密碼？" => "Update saved password?",
+        "儲存新的登入資料？" => "Save this login?",
+        "帳號" => "Account",
+        "請先確認網站已接受新密碼，再選擇要更新的項目。" => {
+            "Check that the site accepted your new password, then choose an item."
+        }
+        "請先確認網站已接受這組登入資料。" => {
+            "Check that the website accepted this login."
+        }
+        "更新密碼" => "Update password",
+        "儲存登入資料" => "Save login",
+        "這次不要" => "Not now",
+        "確認填入登入資料" => "Confirm autofill",
+        "請確認網址。選取帳號後，網站就能讀取登入資料。" => {
+            "Check the URL. Selecting an account gives this page access to its login."
+        }
+        "填入" => "Fill",
+        "找不到符合此 HTTPS 網址的登入資料。" => "No logins match this HTTPS origin.",
+        "新增附件" => "Add file",
+        "連線後可下載附件。" => "Connect to download files.",
+        "匯出時會建立未加密的檔案。" => "Export creates an unencrypted file.",
+        "顯示加密後大小。匯出檔案不含加密保護。" => {
+            "Encrypted size shown. Exported files are unencrypted."
+        }
+        "匯出附件" => "Export attachment",
+        "重新命名附件" => "Rename attachment",
+        "移除附件" => "Remove attachment",
+        "確認移除" => "Remove",
+        "附件名稱" => "File name",
+        "重新命名" => "Rename",
+        "建立通行金鑰" => "Create passkey",
+        "使用通行金鑰登入" => "Sign in with passkey",
+        "請開啟可編輯的保險庫" => "Open a writable vault",
+        "保險庫已有符合的通行金鑰" => "This passkey already exists in your vault",
+        "以 Windows Hello 確認並新增登入項目" => "Confirm with Windows Hello and save",
+        "Windows Hello 登入" => "Use Windows Hello",
+        "目前分頁沒有符合網站要求的通行金鑰" => "No eligible passkeys in this tab",
+        "登入資料" => "Logins",
+        "安全筆記" => "Secure notes",
+        "付款卡" => "Cards",
+        "身分資料" => "Identities",
+        "SSH 金鑰" => "SSH keys",
+        "銀行帳戶" => "Bank accounts",
+        "駕照" => "Driver licenses",
+        "護照" => "Passports",
+        "其他" => "Other",
+        "使用者名稱" => "Username",
+        "網站" => "Website",
+        "一次性密碼金鑰" => "TOTP secret",
+        "持卡人" => "Cardholder",
+        "品牌" => "Brand",
+        "卡號" => "Card number",
+        "到期月份" => "Expiration month",
+        "到期年份" => "Expiration year",
+        "安全碼" => "Security code",
+        "稱謂" => "Title",
+        "名字" => "First name",
+        "中間名" => "Middle name",
+        "姓氏" => "Last name",
+        "電話" => "Phone",
+        "公司" => "Company",
+        "地址" => "Address",
+        "地址 2" => "Address 2",
+        "地址 3" => "Address 3",
+        "城市" => "City",
+        "州／省" => "State / province",
+        "郵遞區號" => "Postal code",
+        "國家" => "Country",
+        "身分證號" => "ID number",
+        "護照號碼" => "Passport number",
+        "駕照號碼" => "License number",
+        "私密金鑰" => "Private key",
+        "公開金鑰" => "Public key",
+        "指紋" => "Fingerprint",
+        "銀行名稱" => "Bank name",
+        "戶名" => "Account holder",
+        "帳戶類型" => "Account type",
+        "銀行代碼" => "Routing number",
+        "分行代碼" => "Branch number",
+        "銀行電話" => "Bank phone",
+        "出生日期" => "Date of birth",
+        "核發國家" => "Issuing country",
+        "核發地區" => "Issuing state",
+        "發照日期" => "Issue date",
+        "發照單位" => "Issuing office",
+        "有效期限" => "Expires",
+        "駕照類別" => "License class",
+        "性別" => "Sex",
+        "出生地" => "Place of birth",
+        "國籍" => "Nationality",
+        "護照類型" => "Passport type",
+        "核發單位" => "Issuing authority",
+        "核發日期" => "Issued on",
+        "格式錯誤" => "Invalid format",
+        "缺少金鑰" => "Missing key",
+        "缺少識別碼" => "Missing ID",
+        "需額外驗證" => "Verification required",
+        "缺少類型" => "Missing type",
+        "缺少項目金鑰" => "Missing item key",
+        "不支援此項目的內容格式" => "Unsupported item format",
+        "欄位格式不支援" => "Unsupported field format",
+        "其他網站" => "Other websites",
+        "請輸入名稱，或確認此項目是否能編輯" => {
+            "Enter a name and check editing permissions"
+        }
+        "項目已變更，請重新同步" => "Item changed. Sync and try again.",
+        "請填寫自訂欄位名稱" => "Enter a custom field name",
+        "網站資料格式錯誤" => "Invalid website data",
+        "同步時帳戶金鑰驗證失敗" => "Account key verification failed during sync",
+        "保險庫與登入帳號不符" => "Vault account mismatch",
+        "缺少保險庫項目" => "Missing vault items",
+        "請先連線登入" => "Sign in online first",
+        "移至垃圾桶" => "Move to trash",
+        "還原" => "Restore",
+        "取消封存" => "Unarchive",
+        "請輸入完整的伺服器網址" => "Enter the full server URL",
+        "伺服器網址格式不正確" => "Invalid server URL",
+        "遠端伺服器必須使用 HTTPS" => "Remote servers require HTTPS",
+        "伺服器的金鑰參數超出支援範圍" => "Server key parameters out of bounds",
+        "不支援這個金鑰衍生方式" => "Unsupported key derivation method",
+        "連線失敗，請檢查伺服器網址、憑證與網路" => {
+            "Check your URL, certificate and network connection."
+        }
+        "登入已過期，請鎖定後重新登入" => "Session expired. Lock and sign in again.",
+        "沒有執行這項操作的權限" => "Permission denied",
+        "項目已在其他裝置變更，請重新同步" => {
+            "Item changed on another device. Sync again."
+        }
+        "請求過於頻繁，請稍後再試" => "Too many requests. Try again later.",
+        "伺服器沒有傳回有效的資料" => "Invalid server response",
+        "請輸入電子郵件和主密碼" => "Enter email and master password",
+        "找不到離線副本位置" => "Offline copy path unavailable",
+        "無法衍生金鑰" => "Key derivation failed",
+        "需要兩步驟驗證，請輸入驗證器的動態碼" => {
+            "Enter a code from your authenticator."
+        }
+        "請選擇新裝置驗證並輸入郵件中的驗證碼" => {
+            "Choose device email and enter the verification code."
+        }
+        "登入失敗，請檢查帳號、主密碼及驗證碼" => {
+            "Sign-in failed. Check account, password and code."
+        }
+        "伺服器未傳回加密金鑰" => "Missing encrypted key",
+        "無法解鎖保險庫" => "Could not unlock vault",
+        "登入時帳戶金鑰驗證失敗" => "Account key verification failed",
+        "缺少登入權杖" => "Missing login token",
+        "離線副本僅供查閱" => "Offline copies are read-only",
+        "離線模式" => "Offline mode",
+        "請輸入資料夾名稱" => "Enter a folder name",
+        "保留草稿僅支援 KeePass" => "Keep draft is only available with KeePass",
+        "找不到項目" => "Item not found",
+        "已送出變更，但同步失敗，請先重新同步確認結果" => {
+            "Changes submitted, but sync failed. Sync again to verify."
+        }
+        "已複製，30 秒後清除" => "Copied. Clears in 30 seconds.",
+        "無法使用剪貼簿，請再試一次" => "Clipboard unavailable. Try again.",
+        "KeePass · 本機 KDBX" => "KeePass · Local KDBX",
+        "V2 · 帳戶證明已驗證" => "V2 · Account proof verified",
+        "V1 · 傳統欄位加密" => "V1 · Legacy encryption",
+        "這個保險庫已在其他分頁開啟" => "This vault is already open in another tab",
+        "兩次主密碼不一致" => "Master passwords do not match",
+        "這個帳號已在其他分頁開啟" => "Account already open in another tab",
+        "已匯出未加密的附件" => "Unencrypted file exported",
+        "已更新附件" => "Attachments updated",
+        "已載入其他變更並保留草稿" => "Changes loaded and draft preserved",
+        "已載入外部變更" => "External changes loaded",
+        "已儲存 · 備份已建立" => "Saved · Backup created",
+        "Windows Hello 已啟用" => "Windows Hello enabled",
+        "Windows Hello 未完成" => "Windows Hello did not complete",
+        "作業中斷，請重新同步" => "Operation interrupted. Sync again.",
+        "驗證未完成" => "Verification incomplete",
+        "已回覆通行金鑰請求" => "Passkey response sent",
+        "請回到網站重試" => "Please retry on the website",
+        "已重新讀取 KeePass 檔案" => "KeePass file reloaded",
+        "已與伺服器同步" => "Synced with server",
+        "顯示 Cwarden" => "Show Cwarden",
+        "命令面板" => "Command palette",
+        "立即同步" => "Sync now",
+        "鎖定所有保險庫" => "Lock all vaults",
+        "隱藏到系統匣" => "Hide to tray",
+        "結束 Cwarden" => "Quit Cwarden",
+        "同步" => "Sync",
+        "新增保險庫" => "Open another vault",
+        "搜尋命令或項目" => "Search commands or items",
+        "↑↓ 選擇     Enter 執行     Esc 關閉" => "↑↓ Select     Enter Run     Esc Close",
+        "設定" => "Settings",
+        "命令面板  Ctrl+K" => "Command palette  Ctrl+K",
+        "隱藏到系統匣  Ctrl+H" => "Hide to tray  Ctrl+H",
+        "視窗與語言" => "Window and language",
+        "關閉視窗時隱藏到系統匣" => "Hide to tray on close",
+        "語言" => "Language",
+        "隱藏視窗時仍會自動鎖定。可從系統匣選單結束程式。" => {
+            "Auto-lock remains active when hidden. Quit from the tray menu."
+        }
+        "無法啟動系統匣" => "System tray unavailable",
+        "先儲存或取消目前操作。" => "Finish or cancel the current task first.",
+        _ => value,
+    }
+}
+macro_rules! localized {
+    ($zh:literal,$en:literal $(,$arg:expr)* $(,)?) => {
+        if crate::lang::english(){format!($en $(,$arg)*)}else{format!($zh $(,$arg)*)}
+    }
+}
+pub(crate) use localized;

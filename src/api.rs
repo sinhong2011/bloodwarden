@@ -94,10 +94,10 @@ pub enum Action {
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Trash => "移至垃圾桶",
-            Self::Restore => "還原",
-            Self::Archive => "封存",
-            Self::Unarchive => "取消封存",
+            Self::Trash => crate::lang::tr("移至垃圾桶"),
+            Self::Restore => crate::lang::tr("還原"),
+            Self::Archive => crate::lang::tr("封存"),
+            Self::Unarchive => crate::lang::tr("取消封存"),
         }
     }
     fn path(self) -> &'static str {

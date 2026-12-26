@@ -18,7 +18,7 @@ pub const TYPES: [(u8, &str); 8] = [
     (8, "護照"),
 ];
 pub fn label(kind: u8) -> &'static str {
-    TYPES.iter().find(|x| x.0 == kind).map_or("其他", |x| x.1)
+    crate::lang::tr(TYPES.iter().find(|x| x.0 == kind).map_or("其他", |x| x.1))
 }
 pub(crate) fn section(kind: u8) -> &'static str {
     match kind {
