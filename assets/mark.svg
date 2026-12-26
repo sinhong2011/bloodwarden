@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="256" height="256">
+  <!-- The open side of the C is the keyway. -->
+  <path fill="#202936" stroke="#202936" stroke-width="2" stroke-linejoin="round" d="M27 9H11Q7 9 7 13V19Q7 23 11 23H27V29H11Q1 29 1 19V13Q1 3 11 3H27Z"/>
+  <path fill="#8EBFFF" d="M27 9H11Q7 9 7 13V19Q7 23 11 23H27V29H11Q1 29 1 19V13Q1 3 11 3H27Z"/>
+  <path fill="#EDF5FF" stroke="#202936" stroke-width="1.5" stroke-linejoin="round" fill-rule="evenodd" d="M19.6 13H31V20H27V18H25V20H21V18H19.6A5.5 5.5 0 1 1 19.6 13ZM13 14V17H16V14Z"/>
+</svg>

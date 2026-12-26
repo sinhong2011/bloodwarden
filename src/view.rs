@@ -184,10 +184,12 @@ impl Cwarden {
                                     if self.server == 4 {
                                         file_picker(ui, &mut self.local);
                                     } else if self.server == 1 {
-                                        ui.text_input(&mut self.custom)
-                                            .w_fill()
-                                            .placeholder("https://vault.example.com")
-                                            .aria_label(crate::lang::tr("伺服器網址"));
+                                        text_field(ui, |ui| {
+                                            ui.text_input(&mut self.custom)
+                                                .w_fill()
+                                                .placeholder("https://vault.example.com")
+                                                .aria_label(crate::lang::tr("伺服器網址"));
+                                        });
                                     } else {
                                         ui.row().gap(7).children(|ui| {
                                             ui.icon(if self.server == 0 {
@@ -213,18 +215,21 @@ impl Cwarden {
                                 if self.server != 4 {
                                     ui.column().gap(7).w_fill().children(|ui| {
                                         small(ui, crate::lang::tr("電子郵件"));
-                                        let input = ui
-                                            .text_input(&mut self.email)
-                                            .w_fill()
-                                            .large()
-                                            .icon(I::Mail)
-                                            .aria_label(crate::lang::tr("電子郵件"));
-                                        if self.server == 0 {
-                                            input
-                                                .placeholder(crate::lang::tr("輸入 Kiri 測試帳號"));
-                                        } else {
-                                            input.placeholder("name@example.com");
-                                        }
+                                        text_field(ui, |ui| {
+                                            let input = ui
+                                                .text_input(&mut self.email)
+                                                .w_fill()
+                                                .large()
+                                                .icon(I::Mail)
+                                                .aria_label(crate::lang::tr("電子郵件"));
+                                            if self.server == 0 {
+                                                input.placeholder(crate::lang::tr(
+                                                    "輸入 Kiri 測試帳號",
+                                                ));
+                                            } else {
+                                                input.placeholder("name@example.com");
+                                            }
+                                        });
                                     });
                                 }
                             } else {
@@ -255,27 +260,29 @@ impl Cwarden {
                             let mut submit = false;
                             ui.column().gap(7).w_fill().children(|ui| {
                                 small(ui, crate::lang::tr("主密碼"));
-                                submit |= ui
-                                    .text_input(&mut self.password)
-                                    .w_fill()
-                                    .large()
-                                    .password()
-                                    .revealable()
-                                    .icon(I::LockKeyhole)
-                                    .aria_label(crate::lang::tr("主密碼"))
-                                    .submitted();
+                                submit |= text_field(ui, |ui| {
+                                    ui.text_input(&mut self.password)
+                                        .w_fill()
+                                        .large()
+                                        .password()
+                                        .revealable()
+                                        .icon(I::LockKeyhole)
+                                        .aria_label(crate::lang::tr("主密碼"))
+                                        .submitted()
+                                });
                             });
                             let mut file = None;
                             if self.server == 4 {
                                 if self.local.create {
                                     small(ui, crate::lang::tr("確認主密碼"));
-                                    submit |= ui
-                                        .text_input(&mut self.confirm)
-                                        .w_fill()
-                                        .password()
-                                        .large()
-                                        .aria_label(crate::lang::tr("確認主密碼"))
-                                        .submitted();
+                                    submit |= text_field(ui, |ui| {
+                                        ui.text_input(&mut self.confirm)
+                                            .w_fill()
+                                            .password()
+                                            .large()
+                                            .aria_label(crate::lang::tr("確認主密碼"))
+                                            .submitted()
+                                    });
                                 } else if !self.locked {
                                     ui.checkbox(
                                         &mut self.local.write,
@@ -294,12 +301,13 @@ impl Cwarden {
                                 ui.column().gap(7).w_fill().children(|ui| {
                                     small(ui, crate::lang::tr("驗證碼（選填）"));
                                     ui.row().w_fill().gap(8).children(|ui| {
-                                        submit |= ui
-                                            .text_input(&mut self.code)
-                                            .aria_label(crate::lang::tr("驗證碼"))
-                                            .w_fill()
-                                            .placeholder(crate::lang::tr("6 位數驗證碼"))
-                                            .submitted();
+                                        submit |= text_field(ui, |ui| {
+                                            ui.text_input(&mut self.code)
+                                                .aria_label(crate::lang::tr("驗證碼"))
+                                                .w_fill()
+                                                .placeholder(crate::lang::tr("6 位數驗證碼"))
+                                                .submitted()
+                                        });
                                         ui.select(
                                             &mut self.device_code,
                                             &[
@@ -494,12 +502,12 @@ impl Cwarden {
                     if let Some(name) = &mut b.folder {
                         ui.card().w_fill().p(22).gap(14).children(|ui| {
                             ui.heading(crate::lang::tr("新增資料夾"));
-                            let enter = ui
+                            let enter = text_field(ui, |ui| ui
                                 .text_input(name)
                                 .w_fill()
                                 .placeholder(crate::lang::tr("資料夾名稱"))
                                 .autofocus()
-                                .submitted();
+                                .submitted());
                             if (enter || ui.button(crate::lang::tr("建立")).primary().disabled(blocked).clicked())&&!blocked
                                 && !name.trim().is_empty()
                             {
@@ -668,17 +676,18 @@ impl Browser {
             .children(|ui| {
                 let mut searched = false;
                 ui.row().w_fill().h(39).gap(5).children(|ui| {
-                    let search = ui
-                        .text_input(&mut self.search)
-                        .w_fill()
-                        .icon(I::Search)
-                        .clearable()
-                        .placeholder(crate::lang::tr("搜尋  Ctrl+F"))
-                        .aria_label(crate::lang::tr("搜尋保險庫"))
-                        .tooltip(crate::lang::tr(
-                            "可使用 has:attachment、has:otp、is:favorite 或 #資料夾",
-                        ))
-                        .response();
+                    let search = text_field(ui, |ui| {
+                        ui.text_input(&mut self.search)
+                            .w_fill()
+                            .icon(I::Search)
+                            .clearable()
+                            .placeholder(crate::lang::tr("搜尋  Ctrl+F"))
+                            .aria_label(crate::lang::tr("搜尋保險庫"))
+                            .tooltip(crate::lang::tr(
+                                "可使用 has:attachment、has:otp、is:favorite 或 #資料夾",
+                            ))
+                            .response()
+                    });
                     if ui.shortcut_pressed(Shortcut::command('f')) {
                         ui.focus(&search);
                         ui.select_text(&search, 0..self.search.len());
@@ -1128,11 +1137,13 @@ fn editor(ui: &mut Ui<'_>, v: &Vault, item: &mut Item, blocked: bool) -> (bool, 
                 item.data.clear();
             }
             small(ui, crate::lang::tr("名稱"));
-            ui.text_input(&mut item.name)
-                .aria_label(crate::lang::tr("名稱"))
-                .placeholder(crate::lang::tr("項目名稱"))
-                .w_fill()
-                .autofocus();
+            text_field(ui, |ui| {
+                ui.text_input(&mut item.name)
+                    .aria_label(crate::lang::tr("名稱"))
+                    .placeholder(crate::lang::tr("項目名稱"))
+                    .w_fill()
+                    .autofocus();
+            });
             ui.key(item.kind, |ui| {
                 for &(field, name, secret) in vault::fields(item.kind) {
                     let name = crate::lang::tr(name);
@@ -1154,19 +1165,23 @@ fn editor(ui: &mut Ui<'_>, v: &Vault, item: &mut Item, blocked: bool) -> (bool, 
                             }
                         }
                     });
-                    let input = ui.text_input(val).w_fill().aria_label(name);
-                    if field == "privateKey" {
-                        input.multiline(4).password().revealable();
-                    } else if secret {
-                        input.password().revealable();
-                    }
+                    text_field(ui, |ui| {
+                        let input = ui.text_input(val).w_fill().aria_label(name);
+                        if field == "privateKey" {
+                            input.multiline(4).password().revealable();
+                        } else if secret {
+                            input.password().revealable();
+                        }
+                    });
                 }
             });
             small(ui, crate::lang::tr("筆記"));
-            ui.textarea(&mut item.notes)
-                .w_fill()
-                .aria_label(crate::lang::tr("筆記"))
-                .multiline(4);
+            text_field(ui, |ui| {
+                ui.textarea(&mut item.notes)
+                    .w_fill()
+                    .aria_label(crate::lang::tr("筆記"))
+                    .multiline(4);
+            });
             if !v.folders.is_empty() {
                 let mut options = vec![(String::new(), crate::lang::tr("無資料夾").to_string())];
                 options.extend(v.folders.clone());
@@ -1178,18 +1193,20 @@ fn editor(ui: &mut Ui<'_>, v: &Vault, item: &mut Item, blocked: bool) -> (bool, 
             let mut remove = None;
             for (idx, (name, value, hidden)) in item.additions.iter_mut().enumerate() {
                 ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text_input(name)
-                        .placeholder(crate::lang::tr("欄位名稱"))
-                        .w(170);
-                    let input = ui
-                        .text_input(value)
-                        .w_fill()
-                        .placeholder(crate::lang::tr("內容"));
-                    if *hidden {
-                        input.password().revealable();
-                    } else {
-                        drop(input);
-                    }
+                    text_field(ui, |ui| {
+                        ui.text_input(name)
+                            .placeholder(crate::lang::tr("欄位名稱"))
+                            .w(170);
+                        let input = ui
+                            .text_input(value)
+                            .w_fill()
+                            .placeholder(crate::lang::tr("內容"));
+                        if *hidden {
+                            input.password().revealable();
+                        } else {
+                            drop(input);
+                        }
+                    });
                     ui.checkbox(hidden, crate::lang::tr("隱藏"));
                     if icon_button(ui, I::Trash, crate::lang::tr("移除新欄位")) {
                         remove = Some(idx);
@@ -1651,12 +1668,13 @@ fn files(
             }
             Some(Prompt::Rename(old, new)) => {
                 ui.row().w_fill().items_center().gap(7).children(|ui| {
-                    let enter = ui
-                        .text_input(new)
-                        .aria_label(crate::lang::tr("附件名稱"))
-                        .autofocus()
-                        .w_fill()
-                        .submitted();
+                    let enter = text_field(ui, |ui| {
+                        ui.text_input(new)
+                            .aria_label(crate::lang::tr("附件名稱"))
+                            .autofocus()
+                            .w_fill()
+                            .submitted()
+                    });
                     let valid = !readonly && new != old && attachments::safe_name(new);
                     cancel = ui.button(crate::lang::tr("取消")).ghost().clicked();
                     if (ui
@@ -1775,4 +1793,12 @@ fn passkey_dialog(
         });
     });
     cancel || choice.is_some()
+}
+// Keep CPUI's one-pixel focus border. The outer ring is still useful on buttons
+// and other controls, so only override the theme while building a text field.
+fn text_field<R>(ui: &mut Ui<'_>, draw: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let mut t = ui.theme();
+    t.ring = t.ring.alpha(0.);
+    t.accent = t.border.mix(t.ring.alpha(1.), 0.72);
+    ui.with_theme(t, draw)
 }

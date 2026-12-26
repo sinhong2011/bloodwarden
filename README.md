@@ -1,6 +1,23 @@
 # Cwarden for Windows
 
-Cwarden 0.5.0 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Winc](https://github.com/DEEIX-AI/Winc) 的 Day 和 Night 配色，模糊搜尋移植自 Winc 的快速開啟功能。Bitwarden 工作流程對照 [Triwarden](https://github.com/sinhong2011/triwarden)，本機檔案和金鑰檔流程參考 [Keyguard](https://github.com/AChep/keyguard-app)。這是尚未經過獨立安全審查的開發預覽版，請使用測試帳號或保險庫副本。
+Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Winc](https://github.com/DEEIX-AI/Winc) 的 Day 和 Night 配色，模糊搜尋移植自 Winc 的快速開啟功能。Bitwarden 工作流程對照 [Triwarden](https://github.com/sinhong2011/triwarden)，本機檔案和金鑰檔流程參考 [Keyguard](https://github.com/AChep/keyguard-app)。這是尚未經過獨立安全審查的開發預覽版，請使用測試帳號或保險庫副本。
+
+[下載 Windows x64 預覽版](https://github.com/sinhong2011/cwarden/releases/latest) · [發行流程](docs/RELEASING.md)
+
+解壓縮完整的 Windows 套件，執行 `Cwarden.exe`。套件未簽署，可用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇 English 或繁體中文。部分底層錯誤訊息仍為原文。
+
+## 命令面板、系統匣與 CLI
+
+- 按 Ctrl+K 或點標題列的放大鏡，輸入命令、項目名稱或帳號。用 ↑ ↓ 選取、Enter 開啟、Esc 返回。鎖定時不會列出保險庫內容。
+- Ctrl+H 隱藏視窗，按系統匣圖示叫回。右鍵可同步、鎖定或結束。設定可選「關閉視窗時隱藏到系統匣」，預設關閉。隱藏後仍會自動鎖定。要立即鎖定請按 Ctrl+L。
+- 將 cw.exe 和 Cwarden.exe 保留在同一目錄。用 `./cw.exe open` 啟動，或用 `./cw.exe open "D:\Vaults\Example.kdbx"` 在桌面開啟本機檔案。解鎖仍在視窗內完成。其他指令連線到同一路徑的執行個體。
+
+| 指令 | 操作 |
+| --- | --- |
+| `cw status` | 以 JSON 顯示版本、視窗、系統匣、語言、分頁數和目前解鎖狀態 |
+| `cw show`、`cw hide`、`cw palette` | 顯示、隱藏或開啟命令面板 |
+| `cw sync`、`cw lock` | 要求同步目前保險庫、鎖定所有分頁 |
+| `cw help`、`cw version` | 指令說明和版本 |
 
 ## 分頁與視窗
 
@@ -37,7 +54,7 @@ Cwarden 0.5.0 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI �
 ### 欄位內填入與密碼提示
 
 1. 先在桌面啟用瀏覽器連線，並載入本版擴充套件。到需要的 HTTPS 網站按右鍵，選「在此網站啟用欄位填入與儲存提示」，允許該網站的存取權。只應在信任的網站啟用。這會持續套用至該主機的 HTTPS 頁面，直到選擇「在此網站停用欄位填入與儲存提示」或撤銷權限。沒有啟用的網站仍可用工具列手動填入。
-2. 聚焦表單中的帳號或目前密碼欄。點右側鑰匙或按 Alt+↓，在桌面核對來源並選帳號。Esc 可收起提示。只有原本的頁面和欄位可以收到填入結果。填入不會送出表單。
+2. 保持桌面解鎖，點選表單中的帳號或目前密碼欄，或按 Alt+↓ 開啟下拉清單。核對網站後點帳號，或用 ↑ ↓ 選取、Enter 填入、Esc 收起。清單只顯示名稱和帳號，選取後才取回密碼。選取憑證只能使用一次，有效期 30 秒，限原網站、文件和保險庫。切換或鎖定保險庫會取消選取。需要在桌面確認時可選「桌面選擇」。填入後不會自動送出表單。
 3. 啟用後，在該網站手動輸入密碼並送出符合條件的表單，擴充套件會將帳號及密碼透過本機 Native Messaging 交給 Cwarden 判斷是否提示。擴充套件不寫入磁碟、不會傳送到第三方。桌面確認前不寫入保險庫。視窗顯示的是提交嘗試，請先確認網站接受了操作。點「這次不要」、Esc、鎖定或等候 90 秒即可捨棄。
 4. 比對目前保險庫中的 HTTPS 來源（含連接埠）和帳號。相同密碼不提示。已有帳號時可選擇要更新的項目，不會自動覆蓋。註冊兩次輸入的新密碼必須一致。變更密碼表單若沒有帳號，需標明 current-password 和 new-password，再從現有帳號手動選取。唯讀、鎖定、編輯中及正在處理其他請求的保險庫不接受儲存要求。
 5. 支援頂層頁面的標準 HTML 表單和部分自訂登入按鈕。跨來源送出、iframe、無表單容器、分步登入及不明確的密碼欄位可能無法辨識。網站存取採用 [Chrome 選用權限](https://developer.chrome.com/docs/extensions/reference/api/permissions) 與[動態內容指令碼](https://developer.chrome.com/docs/extensions/reference/api/scripting)。
@@ -66,7 +83,7 @@ Cwarden 0.5.0 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI �
 ### Kiri 快速開始
 
 1. 在 Windows 開啟 Kiri。用 PowerShell 進入專案目錄，執行 `./dev.ps1 Status` 檢查既有的 `triwarden-dev` 容器。
-2. 開啟 `dist/0.5.0/Cwarden.exe` 或執行 `./dev.ps1 Run`。登入頁預設選取 Kiri 的 `http://127.0.0.1:18880`。請勿在開發環境輸入正式帳號。
+2. 開啟 `dist/0.6.0/Cwarden.exe` 或執行 `./dev.ps1 Run`。登入頁預設選取 Kiri 的 `http://127.0.0.1:18880`。請勿在開發環境輸入正式帳號。
 3. 使用 Triwarden DevServer 的公開測試資料。電子郵件為 `usagi@chiikawarden.test` 或 `hachiware@chiikawarden.test`，預設測試密碼為 `chiikawa-dev-password`。若環境已修改密碼，請使用該環境的設定。
 4. 登入後按 Ctrl+F 搜尋 `ghb`。選擇 GitHub 可複製密碼或動態驗證碼。按 Ctrl+N 可建立項目，Ctrl+S 可儲存，Esc 可取消。Ctrl+R 重新同步，Ctrl+L 鎖定。
 

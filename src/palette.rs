@@ -103,11 +103,13 @@ impl Cwarden {
         }
         let mut chosen = None;
         let t = ui.theme();
-        ui.column().fill().center().children(|ui| {
+        ui.column().fill().items_center().children(|ui| {
+            ui.row().h(68);
             ui.column()
                 .w(614)
                 .bg(t.surface)
-                .rounded(10)
+                .rounded(8)
+                .border(1, t.border)
                 .gap(3)
                 .p(10)
                 .children(|ui| {
@@ -115,14 +117,24 @@ impl Cwarden {
                     let down = ui.take_key(Key::Down);
                     let up = ui.take_key(Key::Up);
                     let search = ui
-                        .text_input(&mut state.query)
-                        .icon(I::Search)
-                        .placeholder(tr("搜尋命令或項目"))
-                        .aria_label(tr("命令面板"))
+                        .row()
+                        .items_center()
+                        .gap(10)
+                        .px(10)
+                        .h(36)
                         .w_fill()
-                        .large()
-                        .autofocus()
-                        .response();
+                        .children(|ui| {
+                            ui.icon(I::Search).size(16).text_color(t.muted_foreground);
+                            ui.text_input(&mut state.query)
+                                .unframed()
+                                .placeholder(tr("搜尋命令或項目"))
+                                .aria_label(tr("命令面板"))
+                                .w_fill()
+                                .large()
+                                .autofocus()
+                                .response()
+                        });
+                    ui.separator();
                     if search.changed() {
                         state.selected = 0;
                     }

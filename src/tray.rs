@@ -91,7 +91,7 @@ fn menu(hwnd: HWND) {
         if id > 0
             && let Some((_, cmd)) = labels.get(id as usize - 1)
         {
-            dispatch(*cmd);
+            dispatch(cmd.clone());
         }
     }
 }

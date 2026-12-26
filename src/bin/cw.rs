@@ -28,6 +28,26 @@ fn main() -> ExitCode {
                     eprintln!("Expected one .kdbx file");
                     return ExitCode::FAILURE;
                 }
+                let request = format!("open {}", path.display());
+                if request.len() > 4096 {
+                    eprintln!("Path too long");
+                    return ExitCode::FAILURE;
+                }
+                let Ok(reply) = Command::new(app.get_program())
+                    .args(["--cli", &request])
+                    .output()
+                else {
+                    eprintln!("Cwarden.exe not found");
+                    return ExitCode::FAILURE;
+                };
+                if reply.status.success() {
+                    return ExitCode::SUCCESS;
+                }
+                // Only launch a new instance if the control pipe does not exist.
+                if reply.status.code() != Some(3) {
+                    eprintln!("{}", String::from_utf8_lossy(&reply.stderr).trim());
+                    return ExitCode::FAILURE;
+                }
                 app.arg(path);
             }
             if app

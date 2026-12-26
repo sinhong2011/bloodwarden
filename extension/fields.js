@@ -89,7 +89,7 @@
       button{cursor:pointer;background:transparent;border:none;color:inherit;padding:0}
       .key{width:26px;height:26px;display:grid;place-items:center;background:#23272e;
         border:1px solid #475364;border-radius:7px;color:#86b9fb}
-      .key:hover,.key:focus-visible,.key[aria-expanded=true]{background:#2c4468;outline:2px solid #78aef2;outline-offset:1px}
+      .key:hover,.key:focus-visible,.key[aria-expanded=true]{background:#2c4468;outline:1px solid #6588b3;outline-offset:-1px}
       aside{position:fixed;background:#1b1e24;color:#d4d8df;border:1px solid #414956;border-radius:12px;
         box-shadow:0 10px 32px #080d1838,0 2px 6px #080d1824;overflow:hidden}
       header,footer{display:flex;align-items:center;gap:8px;padding:10px 13px}

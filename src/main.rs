@@ -746,6 +746,13 @@ fn main() -> Result<(), cpui::Error> {
     if args.get(1).is_some_and(|s| s == "--cli") {
         let command = args.get(2).and_then(|s| s.to_str()).unwrap_or_default();
         match bridge::control::client(command) {
+            Err(e)
+                if command.starts_with("open ")
+                    && e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                std::process::exit(3)
+            }
             Ok(response) => println!("{response}"),
             Err(e) => {
                 eprintln!("{e}");
@@ -798,6 +805,16 @@ mod tests {
         if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
             h.assert_snapshot(name);
         }
+    }
+    #[test]
+    #[ignore = "changes process locale, run with --test-threads=1"]
+    fn english_ui() {
+        lang::set(true);
+        let mut h = screen(true);
+        h.frame();
+        h.get(Role::Button, "Sign in");
+        snapshot(&h, "english");
+        lang::set(false);
     }
     #[test]
     fn sign_in() {

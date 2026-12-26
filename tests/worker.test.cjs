@@ -138,6 +138,12 @@ test("field permissions and messaging stay on the selected HTTPS site",async()=>
     runtime:{id:"unit",sendNativeMessage:async(host,data)=>{
       requests++;assert.equal(data.origin,new URL(href).origin);
       if(data.save)return {pending:true,password:"not-to-be-returned"};
+      if(data.inline?.action==="list"){
+        assert.equal(data.inline.document,"abc");
+        return {origin:data.origin,status:"ok",password:"private",rows:[
+          {token:"00000000-0000-4000-a000-000000000001",username:"a",title:"Example",password:"private",id:"internal"}
+        ]};
+      }
       return {origin:data.origin,username:"a",password:"fixture"};
     }}
   };
@@ -154,10 +160,14 @@ test("field permissions and messaging stay on the selected HTTPS site",async()=>
     {tab:{...tab,active:false}},{documentLifecycle:"prerender"},{url:href+"?switch"}])await assert.rejects(fill(bad));
   assert.equal(requests,0);
   assert.equal((await fill()).password,"fixture");
+  const list=await context.fieldRequest({kind:"list"},sender);
+  assert.equal(list.password,undefined);
+  assert.deepEqual(Object.keys(list.rows[0]).sort(),["favorite","title","token","username"]);
+  await assert.rejects(context.fieldRequest({kind:"pick",token:"invalid"},sender));
   const result=await context.fieldRequest({kind:"save",password:"fixture",username:"a"},sender);
   assert.equal(result.pending,true);assert.equal(result.password,undefined);
   await context.siteAccess(tab,false);
   assert.equal(scripts.size,0);
   await assert.rejects(fill());
-  assert.equal(requests,2);
+  assert.equal(requests,3);
 });

@@ -6,9 +6,10 @@ use crate::{
 };
 use cpui::{AppControl, Window};
 use std::sync::mpsc::SyncSender;
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     Show,
+    Open(std::path::PathBuf),
     Hide,
     Lock,
     Sync,
@@ -89,23 +90,70 @@ impl Cwarden {
         }
     }
     fn dispatch(&mut self, cmd: Command, app: &mut AppControl<'_>) -> String {
-        match cmd{
-            Command::Status=>return serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"visible":app.is_window_visible(Window::MAIN),"unlocked":self.connection.is_some(),"tabs":1+self.tabs.len(),"tray":self.desktop.tray.is_some(),"language":if lang::english(){"en"}else{"zh-TW"}}).to_string(),
-            Command::Hide if self.desktop.tray.is_some() && self.bridge.request.is_none() && self.signing.is_none()=>{
-                self.browser.reveal=false;self.palette=None;
-                self.clipboard.clear(true);app.hide_window(Window::MAIN);
+        match cmd {
+            Command::Status => {
+                return serde_json::json!({
+                    "version":env!("CARGO_PKG_VERSION"),
+                    "visible":app.is_window_visible(Window::MAIN),
+                    "unlocked":self.connection.is_some(),
+                    "tabs":1+self.tabs.len(),
+                    "tray":self.desktop.tray.is_some(),
+                    "language":if lang::english(){"en"}else{"zh-TW"}
+                })
+                .to_string();
             }
-            Command::Show|Command::Palette=>{
-                app.show_window(Window::MAIN);app.focus_window(Window::MAIN);
-                if cmd==Command::Palette {
-                    if !self.can_switch(){return "error: busy".into();}
+            Command::Hide
+                if self.desktop.tray.is_some()
+                    && self.bridge.request.is_none()
+                    && self.signing.is_none() =>
+            {
+                self.browser.reveal = false;
+                self.palette = None;
+                self.clipboard.clear(true);
+                app.hide_window(Window::MAIN);
+            }
+            Command::Open(path) => {
+                if !self.can_switch()
+                    || (self.connection.is_none()
+                        && !self.locked
+                        && (!self.password.is_empty()
+                            || !self.local.path.as_os_str().is_empty()
+                            || !self.local.keyfile.as_os_str().is_empty()
+                            || self.local.create
+                            || self.device_code))
+                {
+                    return "error: finish the current operation first".into();
+                }
+                self.new_tab();
+                self.palette = None;
+                self.tab_list = false;
+                self.local = local::Form {
+                    path,
+                    ..Default::default()
+                };
+                self.server = 4;
+                self.error.clear();
+                self.epoch += 1;
+                app.show_window(Window::MAIN);
+                app.focus_window(Window::MAIN);
+            }
+            Command::Show | Command::Palette => {
+                app.show_window(Window::MAIN);
+                app.focus_window(Window::MAIN);
+                if cmd == Command::Palette {
+                    if !self.can_switch() {
+                        return "error: busy".into();
+                    }
                     self.open_palette();
                 }
             }
-            Command::Lock=>self.lock(),
-            Command::Sync if self.can_sync()=>self.change(Change::Sync),
-            Command::Quit if self.can_switch()=>{self.lock();app.quit();}
-            _=>return "error: command unavailable in the current state".into()
+            Command::Lock => self.lock(),
+            Command::Sync if self.can_sync() => self.change(Change::Sync),
+            Command::Quit if self.can_switch() => {
+                self.lock();
+                app.quit();
+            }
+            _ => return "error: command unavailable in the current state".into(),
         }
         "ok".into()
     }

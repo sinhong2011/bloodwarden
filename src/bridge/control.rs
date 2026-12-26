@@ -34,7 +34,19 @@ pub fn listen(tx: Sender<Event>, wake: cpui::Waker) -> Result<()> {
             }
             let mut request = || -> Result<String> {
                 check_peer(&file, true)?;
-                let cmd = match frame(&mut file, 32)?.as_slice() {
+                let message = frame(&mut file, 4096)?;
+                let cmd = match message.as_slice() {
+                    bytes if bytes.starts_with(b"open ") => {
+                        let path = PathBuf::from(std::str::from_utf8(&bytes[5..])?);
+                        ensure!(
+                            path.is_absolute()
+                                && path
+                                    .extension()
+                                    .is_some_and(|x| x.eq_ignore_ascii_case("kdbx")),
+                            "invalid file"
+                        );
+                        Command::Open(path)
+                    }
                     b"status" => Command::Status,
                     b"lock" => Command::Lock,
                     b"sync" => Command::Sync,
