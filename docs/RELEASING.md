@@ -13,4 +13,4 @@
 
 推送標籤會觸發 Release。流程驗證標籤、main 歷史、版本和成功的 CI，下載同一提交的成品，比對兩份壓縮檔的雜湊並檢查 ZIP，再以標籤說明建立 GitHub Release。若尚未建立發行且工作中斷，可在 Actions 的 Release 工作流程手動指定原標籤重試。成品已過期時，先重跑原 main 提交的 push CI。發行後的修正請使用新的版本號。
 
-本機封裝可在乾淨的工作目錄執行 `cargo build --release --locked` 和 `./scripts/package.ps1`。輸出在 dist/版本號 和 dist/upload-版本號。腳本會拒絕覆寫已有的輸出目錄。圖示的來源是 assets/mark.svg，更新時安裝 Playwright 和 Edge 並執行 `node scripts/icons.cjs`。
+本機封裝可在乾淨的工作目錄執行 `cargo build --release --locked` 和 `./scripts/package.ps1`。輸出在 dist/版本號 和 dist/upload-版本號。腳本會拒絕覆寫已有的輸出目錄。桌面和瀏覽器共用原版 Cwarden 圖示，來源在 assets。

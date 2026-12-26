@@ -6,7 +6,7 @@ use std::{
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let cmd = args.next().unwrap_or_else(|| "help".into());
-    let mut app = Command::new(env::current_exe().unwrap().with_file_name("cwarden.exe"));
+    let mut app = Command::new(env::current_exe().unwrap().with_file_name("Cwarden.exe"));
     match cmd.to_str().unwrap_or_default() {
         "help" | "--help" | "-h" => println!(
             "cw {}\n  open [file.kdbx]       Start Cwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  version                Print version",

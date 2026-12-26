@@ -6,7 +6,8 @@ fn endpoint() -> Result<String> {
     // Isolate side-by-side installations. check_peer also verifies both process images.
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
-    std::env::current_exe()?.hash(&mut h);
+    // Windows may preserve the spelling used by a launcher, e.g. cwarden.exe vs Cwarden.exe.
+    std::env::current_exe()?.canonicalize()?.hash(&mut h);
     Ok(format!(r"\\.\pipe\Cwarden.Control.{:x}", h.finish()))
 }
 pub fn client(cmd: &str) -> Result<String> {

@@ -318,7 +318,7 @@ fn check_peer(file: &File, server: bool) -> Result<()> {
         }
     };
     ensure!(
-        ok != 0 && process_path(pid)? == std::env::current_exe()?,
+        ok != 0 && process_path(pid)?.canonicalize()? == std::env::current_exe()?.canonicalize()?,
         "invalid peer"
     );
     Ok(())
