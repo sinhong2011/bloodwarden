@@ -1,0 +1,99 @@
+// All test pages and form contents are synthetic. No external HTTP requests.
+const {chromium}=require(process.env.CWARDEN_PLAYWRIGHT||"playwright");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),assert=require("node:assert/strict");
+const ext=fs.mkdtempSync(path.join(os.tmpdir(),"cw-field-test-"));
+const live=process.env.CWARDEN_TRIAL==="1";
+const origin="https://account.example.org";
+const user="sample@example.org";
+const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;font:16px Segoe UI;background:#eef2f6}form{padding:38px;width:340px;background:white;border-radius:16px}input,button{font:inherit;display:block;border:1px solid #cbd5e1;border-radius:8px;width:100%;height:44px;margin:6px 0 20px;padding:10px}button{background:#3061b4;color:white}h1{font-size:22px}</style>
+<form method="post"><h1>Example</h1>電子郵件<input type=email autocomplete=username id=name>密碼<input type=password autocomplete=current-password id=pass><button>登入</button></form>
+<script>document.querySelector("form").onsubmit=e=>e.preventDefault()</script>`;
+(async()=>{
+  fs.cpSync(path.resolve("extension"),ext,{recursive:true});
+  const file=path.join(ext,"manifest.json");
+  fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file)),host_permissions:[origin+"/*"]}));
+  if(live){
+    const worker=path.join(ext,"worker.js");
+    fs.writeFileSync(worker,fs.readFileSync(worker,"utf8").replaceAll("com.cwarden.bridge","com.cwarden.trial"));
+  }
+  const ctx=await chromium.launchPersistentContext("",{channel:"msedge",headless:true,viewport:{width:700,height:480},
+    args:["--disable-extensions-except="+ext,"--load-extension="+ext]});
+  try{
+    const sw=ctx.serviceWorkers()[0]??await ctx.waitForEvent("serviceworker",{timeout:9000});
+    await ctx.route("**/*",r=>r.fulfill({contentType:"text/html",body:html}));
+    const page=await ctx.newPage();
+    await page.goto(origin+"/");
+    await sw.evaluate(async({url,live})=>{
+      const tab=(await chrome.tabs.query({active:true})).find(t=>t.url===url);
+      const {pattern,id}=site(url);
+      await chrome.scripting.registerContentScripts([{id,matches:[pattern],js:["fields.js"]}]);
+      globalThis.requests=[];
+      if(!live){
+        chrome.runtime.sendNativeMessage=async(host,msg)=>{
+          if(host!=="com.cwarden.bridge"||msg.origin!==new URL(url).origin)throw Error();
+          requests.push(msg);
+          if(msg.save)return {pending:true};
+          if(globalThis.hold)await new Promise(done=>globalThis.release=done);
+          return {origin:msg.origin,username:"sample@example.org",password:"fixture-2"};
+        };
+      }
+      await chrome.scripting.executeScript({target:{tabId:tab.id},files:["fields.js"]});
+    },{url:page.url(),live});
+    const count=()=>sw.evaluate(()=>requests.length);
+    const submit=async pwd=>{
+      await page.fill("#name",user);
+      await page.fill("#pass",pwd);
+      await page.click("button");
+      await page.waitForTimeout(350);
+    };
+    async function inline(){
+      await page.click("#pass");
+      const pos=await page.locator("#pass").boundingBox();
+      await page.mouse.move(pos.x+pos.width-21,pos.y+pos.height/2);
+      await page.waitForTimeout(120);
+      if(!live && !(await page.inputValue("#pass")))await page.screenshot({path:".build/fields-ux.png"});
+      await page.mouse.click(pos.x+pos.width-21,pos.y+pos.height/2);
+    }
+    if(live){
+      console.log("Requesting desktop save");
+      await submit("fixture-1");
+      await page.waitForTimeout(14500);
+      console.log("Requesting desktop update");
+      await submit("fixture-2");
+      await page.waitForTimeout(14500);
+      console.log("Requesting inline fill");
+    }
+    await page.reload();await page.fill("#pass","");
+    await inline();
+    await page.waitForFunction(()=>document.querySelector("#pass").value==="fixture-2",null,{timeout:live?32000:3000});
+    assert.equal(await page.inputValue("#name"),user);
+    if(live){console.log("PASS: Edge submitted -> desktop save -> update -> field button -> filled updated password");return;}
+    await page.click("button");await page.waitForTimeout(150);assert.equal(await count(),1);
+    await submit("fixture-3");assert.equal(await count(),2);
+    assert(await sw.evaluate(()=>requests[1].save.password==="fixture-3"));
+    await page.reload();await page.fill("#name",user);
+    await page.evaluate(()=>{
+      const old=document.querySelector("#pass");
+      old.insertAdjacentHTML("afterend",'<input type=password autocomplete=new-password id=p2><input type=password autocomplete=new-password id=p3>');
+    });
+    await page.fill("#pass","fixture-3");await page.fill("#p2","fixture-4");await page.fill("#p3","mismatch");
+    await page.click("button");await page.waitForTimeout(200);assert.equal(await count(),2);
+    await page.fill("#p3","fixture-4");await page.press("#p3","Enter");await page.waitForTimeout(200);
+    assert(await sw.evaluate(()=>requests[2]?.save.change && requests[2].save.password==="fixture-4"));
+    await page.reload();await page.evaluate(()=>document.querySelector("form").action="https://other.test");
+    await submit("blocked");assert.equal(await count(),3);
+    await page.reload();
+    await page.evaluate(()=>{document.querySelector("#pass").value="script"; document.querySelector("button").click()});
+    await page.waitForTimeout(200);assert.equal(await count(),3);
+    await page.fill("#pass","");await sw.evaluate(()=>{globalThis.hold=true});
+    await inline();await page.waitForTimeout(200);
+    await page.evaluate(()=>document.querySelector("form").action="https://other.test");
+    await sw.evaluate(()=>release());
+    await page.waitForTimeout(200);
+    assert.equal(await page.inputValue("#pass"),"");
+    await sw.evaluate(async url=>revokeSites([site(url).pattern]),page.url());
+    await page.reload();
+    await submit("revoked");assert.equal(await count(),4);
+    console.log("PASS: inline, save, change, confirm mismatch, script, form action swap, and revocation");
+  }finally{await ctx.close();}
+})().catch(error=>{console.error(error.message);process.exitCode=1}).finally(()=>fs.rmSync(ext,{recursive:true,force:true}));

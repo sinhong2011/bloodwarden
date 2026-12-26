@@ -1,0 +1,54 @@
+Cwarden for Windows
+GPL-3.0-only. The complete project source accompanies the Windows preview.
+
+The vault workflows, field mappings and development fixtures follow Triwarden
+https://github.com/sinhong2011/triwarden at 83941f481300ac3255f3e7d95d5ced5351a3d4f9
+Copyright Triwarden contributors, GPL-3.0. Cwarden has a separate name and icon.
+
+src/fuzzy.rs adapts the matching and scoring functions from
+https://github.com/DEEIX-AI/Winc/blob/496b60cb0963c519f48979f7a5e87a1f7cbd7cd2/crates/winc-editor/src/workspace/picker/fuzzy.rs
+The filesystem index and parallel scanning were removed. The vault ranks item titles
+before metadata and searches the fields selected by the user interface.
+Winc copyright 2026 Chenyme and DEEIX AI, GPL-3.0-or-later.
+
+Bitwarden SDK, bitwarden-crypto 4.0.0
+https://github.com/bitwarden/sdk-internal
+Copyright Bitwarden Inc., used under GPL-3.0-only.
+
+CPUI 0.4.3. See LICENSE-APACHE for the Apache License, Version 2.0.
+
+CPUI
+Copyright 2026 Chenyme (https://github.com/chenyme) and DEEIX AI (https://deeix.com)
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+The rendering layer (crates/cpui-render) is derived from
+Winc (https://github.com/DEEIX-AI/Winc), Copyright 2026 Chenyme and DEEIX AI,
+licensed under the Apache License, Version 2.0.
+
+The license does not grant permission to use the CPUI name or logo; see
+https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
+
+The Day and Night colors follow Winc's winc-theme/src/winc.rs at the revision above.
+The V2 cryptography fixtures in tests/fixtures/*.json are public SDK test data
+provided with Triwarden's VaultCore tests. The external.kdbx fixture contains
+synthetic data produced with PyKeePass, password test-interop.
+
+KeePass file handling uses keepass 0.18.9 (MIT, see LICENSE-KEEPASS).
+https://github.com/sseemayer/keepass-rs
+File selection and external-change handling were informed by Keyguard.
+https://github.com/AChep/keyguard-app
+
+Passkey interoperability references include Triwarden VaultCore (TriCrypto and
+VaultwardenAPI), Keyguard's KeePassPasskeyCodec, and W3C Web Authentication.
+https://github.com/AChep/keyguard-app/blob/f299f1a6fe87aca6d1a960b6bb5a5edc88693907/common/src/commonMain/kotlin/com/artemchep/keyguard/provider/bitwarden/sync/v2/keepass/codec/KeePassPasskeyCodec.kt
+https://www.w3.org/TR/webauthn-3/
+P-256 signing is provided by ring. RP domain checks use psl.
+https://github.com/briansmith/ring
+https://github.com/addr-rs/psl
+
+Browser autofill and save prompts were informed by Triwarden's WebExtension
+and Keyguard's autofill save-offer tests.
+https://github.com/sinhong2011/triwarden/tree/main/BrowserExtension/WebExtension
+https://github.com/AChep/keyguard-app/blob/f299f1a6fe87aca6d1a960b6bb5a5edc88693907/common/src/androidUnitTest/kotlin/com/artemchep/keyguard/android/autofill/AutofillSaveOfferTest.kt

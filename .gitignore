@@ -1,0 +1,14 @@
+/target/
+/.build/
+/dist/
+/tests/snapshots/
+.env*
+*.kdbx
+!tests/fixtures/external.kdbx
+*.key
+*.pfx
+*.pem
+*.log
+*.exe
+*.zip
+

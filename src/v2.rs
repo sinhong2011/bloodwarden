@@ -1,0 +1,410 @@
+//! V2 account proofs and versioned CBOR vault items. The SDK owns the cryptography.
+use crate::vault::{Item, fields, section};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use bitwarden_crypto::{
+    CoseSerializable, CoseSign1Bytes, KeyStore, SignedObject, SignedPublicKey, SigningNamespace,
+    SymmetricCryptoKey as Key, SymmetricKeyAlgorithm, key_slot_ids,
+    safe::{DataEnvelope, DataEnvelopeNamespace, SealableVersionedData},
+};
+use ciborium::Value as C;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as V, json};
+use std::collections::BTreeMap;
+
+key_slot_ids! {
+    #[symmetric] pub enum Sym { User, #[local] Local(LocalId), }
+    #[private] pub enum Priv { Account, #[local] Local(LocalId), }
+    #[signing] pub enum Sign { Account, #[local] Local(LocalId), }
+    pub Slots => Sym, Priv, Sign;
+}
+
+pub fn active(k: &Key) -> bool {
+    matches!(k, Key::XAes256GcmKey(_))
+}
+fn field<'a>(obj: &'a V, name: &str) -> Result<&'a str> {
+    obj[name].as_str().context("缺少必要的金鑰資料")
+}
+// Login response fields may be PascalCase. Only normalize known proof keys.
+fn prop<'a>(v: &'a V, name: &str) -> &'a V {
+    let mut upper = name.to_owned();
+    upper[..1].make_ascii_uppercase();
+    v.get(name).unwrap_or(&v[upper])
+}
+pub fn validate(key: &Key, source: &V) -> Result<()> {
+    if !active(key) {
+        ensure!(matches!(key, Key::Aes256CbcHmacKey(_)), "不支援此帳戶金鑰");
+        ensure!(
+            prop(
+                prop(prop(source, "accountKeys"), "securityState"),
+                "securityVersion"
+            ) != 2,
+            "帳戶安全版本不符"
+        );
+        return Ok(());
+    }
+    let account = prop(source, "accountKeys");
+    let sig = prop(account, "signatureKeyPair");
+    let pair = prop(account, "publicKeyEncryptionKeyPair");
+    let state = prop(account, "securityState");
+    let required = |v: &V, n: &str| -> Result<String> {
+        Ok(prop(v, n).as_str().context("V2 帳戶證明不完整")?.to_owned())
+    };
+    let wrapped = required(pair, "wrappedPrivateKey")?;
+    let private = prop(source, "privateKey");
+    ensure!(private.is_null() || private == &wrapped, "私密金鑰不一致");
+    ensure!(prop(state, "securityVersion") == 2, "帳戶安全版本不符");
+    let store = KeyStore::<Slots>::default();
+    let mut ctx = store.context_mut();
+    let user = ctx.add_local_symmetric_key(key.clone());
+    let sign = ctx.unwrap_signing_key(user, &required(sig, "wrappedSigningKey")?.parse()?)?;
+    let verifier = ctx.get_verifying_key(sign)?;
+    ensure!(
+        verifier.to_cose().to_vec() == STANDARD.decode(required(sig, "verifyingKey")?)?,
+        "簽章金鑰不一致"
+    );
+    let proof = SignedObject::from_cose(&CoseSign1Bytes::from(
+        STANDARD.decode(required(state, "securityState")?)?,
+    ))?;
+    let verified: V = proof.verify_and_unwrap(&verifier, &SigningNamespace::SecurityState)?;
+    ensure!(verified == json!({"version":2}), "帳戶版本簽章無效");
+    let signed: SignedPublicKey = required(pair, "signedPublicKey")?.parse()?;
+    let public = signed.verify_and_unwrap(&verifier)?.to_der()?.to_vec();
+    let private = ctx.unwrap_private_key(user, &wrapped.parse()?)?;
+    ensure!(
+        public == STANDARD.decode(required(pair, "publicKey")?)?
+            && public == ctx.get_public_key(private)?.to_der()?.to_vec(),
+        "帳戶公鑰驗證失敗"
+    );
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+struct Blob {
+    version: String,
+    content: Content,
+    #[serde(flatten)]
+    extra: BTreeMap<String, C>,
+}
+#[derive(Serialize, Deserialize, Default)]
+struct Content {
+    #[serde(rename = "typeData")]
+    data: BTreeMap<String, C>,
+    #[serde(flatten)]
+    fields: BTreeMap<String, C>,
+}
+impl SealableVersionedData for Blob {
+    const NAMESPACE: DataEnvelopeNamespace = DataEnvelopeNamespace::VaultItem;
+}
+
+fn unseal(raw: &V, key: &Key) -> Result<Blob> {
+    let sealed: V = serde_json::from_str(field(raw, "data")?)?;
+    ensure!(sealed["format_version"] == 1, "未知的項目容器版本");
+    let envelope: DataEnvelope = field(&sealed, "envelope")?.parse()?;
+    let store = KeyStore::<Slots>::default();
+    let mut ctx = store.context_mut();
+    let slot = ctx.add_local_symmetric_key(key.clone());
+    let cek = field(&sealed, "wrapped_cek")?.parse()?;
+    let value: Blob = envelope.unseal_with_wrapping_key(&slot, &cek, &mut ctx)?;
+    ensure!(value.version == "1", "未知的項目版本");
+    Ok(value)
+}
+fn alias(k: &str) -> &str {
+    if k == "keyFingerprint" {
+        "fingerprint"
+    } else {
+        k
+    }
+}
+impl Blob {
+    fn project(&self, kind: u8) -> Result<V> {
+        let d = &self.content.data;
+        ensure!(
+            d.get("type").and_then(C::as_text) == Some(section(kind)),
+            "項目類型不一致"
+        );
+        let mut obj = json!({});
+        for k in ["name", "notes", "fields", "passwordHistory"] {
+            if let Some(val) = self.content.fields.get(k) {
+                obj[k] = serde_json::to_value(val)?;
+            }
+        }
+        let mut sub = json!({});
+        for &(name, _, _) in fields(kind) {
+            if let Some(v) = d.get(alias(name)) {
+                sub[name] = serde_json::to_value(v)?;
+            }
+        }
+        if let Some(v) = d.get("uris") {
+            sub["uris"] = serde_json::to_value(v)?;
+        }
+        if let Some(v) = d.get("fido2Credentials")
+            && !v.is_null()
+            && v.as_array().is_none_or(|a| !a.is_empty())
+        {
+            sub["fido2Credentials"] = serde_json::to_value(v)?;
+        }
+        obj[section(kind)] = sub;
+        ensure!(obj["name"].is_string(), "缺少項目名稱");
+        Ok(obj)
+    }
+}
+pub fn read(raw: &V, key: &Key, kind: u8) -> Result<V> {
+    unseal(raw, key)?.project(kind)
+}
+
+fn optional(text: &str) -> C {
+    if text.is_empty() {
+        C::Null
+    } else {
+        C::Text(text.into())
+    }
+}
+fn list<'a>(m: &'a mut BTreeMap<String, C>, k: &str) -> Result<&'a mut Vec<C>> {
+    let val = m.entry(k.into()).or_insert(C::Null);
+    if val.is_null() {
+        *val = C::Array(Vec::new());
+    }
+    val.as_array_mut().context("項目清單格式不支援")
+}
+
+pub fn write(body: &mut V, key: &Key, item: &Item, old: Option<&Item>) -> Result<()> {
+    let store = KeyStore::<Slots>::default();
+    let mut ctx = store.context_mut();
+    let mut blob = if old.is_some() {
+        unseal(body, key)?
+    } else {
+        Blob {
+            version: "1".into(),
+            content: Content::default(),
+            extra: BTreeMap::new(),
+        }
+    };
+    let item_key = if old.is_none() {
+        let user = ctx.add_local_symmetric_key(key.clone());
+        let id = ctx.make_symmetric_key(SymmetricKeyAlgorithm::Aes256CbcHmac);
+        body["key"] = json!(ctx.wrap_symmetric_key(user, id)?.to_string());
+        id
+    } else {
+        ctx.add_local_symmetric_key(key.clone())
+    };
+    let Content { data, fields: root } = &mut blob.content;
+    if let Some(edit) = &item.key_edit {
+        edit.sealed(list(data, "fido2Credentials")?)?;
+    }
+    root.insert("name".into(), C::Text(item.name.trim().into()));
+    root.insert("notes".into(), optional(&item.notes));
+    if old.is_none() {
+        data.insert("type".into(), section(item.kind).into());
+        if item.kind == 1 {
+            data.insert("passwordRevisionDate".into(), C::Null);
+            data.insert("autofillOnPageLoad".into(), C::Null);
+            data.insert("httpAuthenticationEnabled".into(), C::Bool(false));
+        }
+        if item.kind == 2 {
+            data.insert("secureNoteType".into(), 0.into());
+        }
+    }
+    for &(name, _, _) in fields(item.kind) {
+        let val = item.get(name);
+        if old.is_some_and(|o| o.get(name) == val) {
+            continue;
+        }
+        if name == "uri" {
+            if val.is_empty() && old.is_none() {
+                continue;
+            }
+            let uris = list(data, "uris")?;
+            if val.is_empty() {
+                if !uris.is_empty() {
+                    uris.remove(0);
+                }
+                if uris.is_empty() {
+                    data.remove("uris");
+                }
+            } else if let Some(first) = uris.first_mut() {
+                let map = first.as_map_mut().context("網站格式不支援")?;
+                map.retain(|(k, _)| !matches!(k.as_text(), Some("uri" | "uriChecksum")));
+                map.push(("uri".into(), val.into()));
+            } else {
+                uris.push(C::serialized(&json!({"uri":val,"match":null}))?);
+            }
+            continue;
+        }
+        if name == "password"
+            && let Some(old) = old
+            && !old.get(name).is_empty()
+        {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let rows = list(root, "passwordHistory")?;
+            rows.insert(
+                0,
+                C::serialized(&json!({"lastUsedDate":now,"password":old.get(name)}))?,
+            );
+            rows.truncate(5);
+            data.insert("passwordRevisionDate".into(), now.into());
+        }
+        data.insert(
+            alias(name).into(),
+            if item.kind == 5 {
+                val.into()
+            } else {
+                optional(val)
+            },
+        );
+    }
+    for (name, value, hidden) in &item.additions {
+        ensure!(!name.trim().is_empty(), "請輸入欄位名稱");
+        list(root, "fields")?.push(C::serialized(
+            &json!({"name":name,"value":value,"linkedId":null,"type":u8::from(*hidden)}),
+        )?);
+    }
+    let (envelope, wrapped) = DataEnvelope::seal_with_wrapping_key(blob, &item_key, &mut ctx)?;
+    body["data"]=V::String(json!({"format_version":1,"wrapped_cek":wrapped.to_string(),"envelope":String::from(envelope)}).to_string());
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::Vault;
+    use uuid::Uuid;
+    pub fn account() -> (Key, V) {
+        let data: V = serde_json::from_str(include_str!("../tests/fixtures/VaultV2.json")).unwrap();
+        (data["userKey"].as_str().unwrap().parse().unwrap(), data)
+    }
+    #[test]
+    fn official_proof() -> Result<()> {
+        let (key, data) = account();
+        validate(&key, &data)?;
+        for path in [
+            "/accountKeys/securityState/securityState",
+            "/accountKeys/publicKeyEncryptionKeyPair/signedPublicKey",
+            "/accountKeys/signatureKeyPair/verifyingKey",
+        ] {
+            let mut bad = data.clone();
+            let value = bad.pointer_mut(path).unwrap();
+            let mut bytes = STANDARD.decode(value.as_str().unwrap())?;
+            *bytes.last_mut().unwrap() ^= 1;
+            *value = json!(STANDARD.encode(bytes));
+            assert!(validate(&key, &bad).is_err());
+        }
+        assert!(validate(&key, &json!({})).is_err());
+        Ok(())
+    }
+    #[test]
+    fn sdk_item_vectors() -> Result<()> {
+        let cases: Vec<V> = serde_json::from_str(include_str!("../tests/fixtures/blobs.json"))?;
+        assert_eq!(cases.len(), 8);
+        for (idx, case) in cases.iter().enumerate() {
+            let key: Key = field(case, "cek")?.parse()?;
+            let store = KeyStore::<Slots>::default();
+            let mut ctx = store.context_mut();
+            let id = ctx.add_local_symmetric_key(key);
+            let blob: Blob = field(case, "envelope")?
+                .parse::<DataEnvelope>()?
+                .unseal(id, &mut ctx)?;
+            let v = blob.project([1, 2, 3, 4, 5, 6, 8, 7][idx])?;
+            assert!(!v["name"].as_str().unwrap().is_empty());
+            if idx == 0 {
+                assert_eq!(v["login"]["username"], "testuser@example.com");
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn sdk_per_item_key() -> Result<()> {
+        let case: V = serde_json::from_str(include_str!("../tests/fixtures/item.json"))?;
+        let user: Key = field(&case, "userKey")?.parse()?;
+        let item = crate::vault::item_key(&case, &user)?.unwrap();
+        let login = read(&case, &item, 1)?;
+        assert_eq!(login["name"], "Keyed Login");
+        assert_eq!(login["login"]["username"], "keyed@example.com");
+        Ok(())
+    }
+    #[test]
+    fn v2_offline_snapshot() -> Result<()> {
+        let (key, data) = account();
+        let email = "test@example.test";
+        let api = "https://example.test/api";
+        let params = json!({"kdf":0,"kdfIterations":10000,"salt":"Test-Case-Sensitive"});
+        let master = crate::api::derive("fixture", email, &params)?;
+        let dir = tempfile::tempdir()?;
+        let cache = crate::cache::Cache {
+            file: dir.path().join("snapshot"),
+            params,
+            wrapped: master.encrypt_user_key(&key)?.to_string(),
+        };
+        let owner = Uuid::new_v4();
+        let mut i = Item::new();
+        i.name = "offline login".into();
+        let mut body = i.encode(None, &key, &owner)?;
+        body["id"] = json!(Uuid::new_v4());
+        let raw = json!({"profile":{"email":email,"id":owner,"accountKeys":data["accountKeys"]},"ciphers":[body]});
+        cache.write(&raw, &key, api)?;
+        let (key, v) = crate::cache::unlock(&cache.file, email, "fixture", api)?;
+        assert!(active(&key));
+        assert_eq!(v.items[0].name, "offline login");
+        Ok(())
+    }
+    #[test]
+    fn v2_passkeys() -> Result<()> {
+        let (key, data) = account();
+        let owner = Uuid::new_v4();
+        let email = "test@example.test";
+        let id = Uuid::new_v4();
+        let origin = "https://login.example.org";
+        let mut op = crate::passkey::fixture();
+        let (item, _) = op.register(origin, false)?;
+        let decode = |mut body: V| -> Result<Item> {
+            body["id"] = json!(id);
+            let raw = json!({"profile":{"email":email,"id":owner,"accountKeys":data["accountKeys"]},"ciphers":[body]});
+            Ok(Vault::decode(&raw, &key, email)?.get(id).unwrap().clone())
+        };
+        let old = decode(item.encode(None, &key, &owner)?)?;
+        let mut edited = old.clone();
+        edited.notes = "preserve".into();
+        let next = decode(edited.encode(Some(&old), &key, &owner)?)?;
+        op.create = false;
+        op.assertion(origin, &next.passkeys[0])?;
+        let mut deleted = next.clone();
+        deleted.key_edit = Some(crate::passkey::Edit::Remove(0));
+        assert!(!decode(deleted.encode(Some(&next), &key, &owner)?)?.has_passkey);
+        Ok(())
+    }
+    #[test]
+    fn v2_create_and_edit() -> Result<()> {
+        let (key, data) = account();
+        let owner = Uuid::new_v4();
+        let email = "test@example.test";
+        let mut raw = json!({"profile":{"email":email,"id":owner,"accountKeys":data["accountKeys"]},"ciphers":[]});
+        for kind in 1..=8 {
+            let mut item = Item::new();
+            item.kind = kind;
+            item.name = format!("範例 {kind}");
+            item.notes = "notes".into();
+            for &(k, _, _) in fields(kind) {
+                item.data.insert(k, "test value".into());
+            }
+            let mut body = item.encode(None, &key, &owner)?;
+            assert!(body["name"].is_null() && body["data"].is_string());
+            body["id"] = json!(Uuid::new_v4());
+            raw["ciphers"].as_array_mut().unwrap().push(body);
+        }
+        let v = Vault::decode(&raw, &key, email)?;
+        assert_eq!(v.items.len(), 8);
+        for (n, old) in v.items.iter().enumerate() {
+            let mut new = old.clone();
+            new.favorite = true;
+            new.name.push('!');
+            new.data.insert("password", "changed".into());
+            let mut body = new.encode(Some(old), &key, &owner)?;
+            body["id"] = json!(old.id);
+            raw["ciphers"][n] = body;
+        }
+        let v = Vault::decode(&raw, &key, email)?;
+        assert_eq!(v.items.len(), 8);
+        assert!(v.items.iter().all(|i| i.favorite && i.name.ends_with('!')));
+        assert_eq!(v.items[0].history[0].1, "test value");
+        Ok(())
+    }
+}

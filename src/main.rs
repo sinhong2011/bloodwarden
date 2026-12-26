@@ -1,0 +1,1134 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod api;
+mod attachments;
+mod background;
+mod bridge;
+mod cache;
+mod chrome;
+mod fuzzy;
+mod hello;
+mod local;
+mod passkey;
+mod tools;
+mod v2;
+mod vault;
+mod view;
+mod workspace;
+
+use api::{Action, Change, Login, Session};
+use cpui::{App, Bitmap, Color, Locale, Options, Shortcut, Theme, Ui};
+use std::{
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    time::{Duration, Instant},
+};
+use tools::{Clip, Generator};
+use uuid::Uuid;
+use vault::{Item, Vault};
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(Default, Clone, PartialEq, Eq)]
+enum Page {
+    #[default]
+    All,
+    Favorites,
+    Kind(u8),
+    Codes,
+    Files,
+    Passkeys,
+    Audit,
+    Generator,
+    Integrations,
+    Trash,
+    Archive,
+    Folder(String),
+    Shared,
+    Personal,
+}
+impl Page {
+    fn accepts(&self, i: &Item) -> bool {
+        if i.deleted {
+            return *self == Self::Trash;
+        }
+        if i.archived {
+            return *self == Self::Archive;
+        }
+        match self {
+            Self::All => true,
+            Self::Favorites => i.favorite,
+            Self::Kind(k) => i.kind == *k,
+            Self::Passkeys => i.has_passkey,
+            Self::Files => !i.attachments.is_empty(),
+            Self::Codes => !i.get("totp").is_empty(),
+            Self::Audit => i.weak() || i.reused,
+            Self::Folder(id) => i.folder == *id,
+            Self::Shared => !i.personal(),
+            Self::Personal => i.personal(),
+            _ => false,
+        }
+    }
+}
+#[derive(Default)]
+struct Browser {
+    page: Page,
+    search: String,
+    selected: Option<Uuid>,
+    reverse: bool,
+    reveal: bool,
+    confirm: Option<Action>,
+    forget: Option<usize>,
+    file_prompt: Option<attachments::Prompt>,
+    draft: Option<Box<Item>>,
+    folder: Option<String>,
+    generator: Generator,
+}
+impl Browser {
+    fn select(&mut self, id: Option<Uuid>) {
+        self.selected = id;
+        self.forget = None;
+        self.file_prompt = None;
+        self.reveal = false;
+        self.confirm = None;
+    }
+    fn new_item(&mut self) {
+        let mut i = Item::new();
+        match &self.page {
+            Page::Kind(k) => i.kind = *k,
+            Page::Folder(id) => i.folder = id.clone(),
+            Page::Favorites => i.favorite = true,
+            _ => {}
+        }
+        self.draft = Some(Box::new(i));
+        self.confirm = None;
+    }
+    fn matches<'a>(&self, v: &'a Vault) -> Vec<&'a Item> {
+        let query = self.search.trim();
+        let mut list = Vec::new();
+        for item in v.items.iter().filter(|i| self.page.accepts(i)) {
+            let mut terms = vec![];
+            let mut hit = true;
+            for word in query.split_whitespace() {
+                hit &= match word {
+                    "has:passkey" => item.has_passkey,
+                    "has:attachment" => !item.attachments.is_empty(),
+                    "has:otp" => !item.get("totp").is_empty(),
+                    "is:favorite" => item.favorite,
+                    "type:login" => item.kind == 1,
+                    "type:note" => item.kind == 2,
+                    "type:card" => item.kind == 3,
+                    "type:identity" => item.kind == 4,
+                    "type:ssh" => item.kind == 5,
+                    "type:bank" => item.kind == 6,
+                    "type:license" => item.kind == 7,
+                    "type:passport" => item.kind == 8,
+                    _ if word.starts_with('#') => v.folders.iter().any(|(id, name)| {
+                        &item.folder == id
+                            && name.to_lowercase().contains(&word[1..].to_lowercase())
+                    }),
+                    _ => {
+                        terms.push(word);
+                        true
+                    }
+                };
+            }
+            if !hit {
+                continue;
+            }
+            let points = if terms.is_empty() {
+                Some(0)
+            } else {
+                fuzzy::rank(
+                    &terms.join(""),
+                    &item.name,
+                    &format!(
+                        "{} {} {} {}",
+                        item.subtitle(),
+                        item.get("uri"),
+                        item.org,
+                        item.attachments
+                            .iter()
+                            .map(|a| a.0.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    ),
+                )
+            };
+            if let Some(score) = points {
+                list.push((score, item));
+            }
+        }
+        if !query.is_empty() {
+            list.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        }
+        if self.reverse {
+            list.reverse();
+        }
+        list.into_iter().map(|(_, i)| i).collect()
+    }
+}
+
+enum Backend {
+    Remote(Session),
+    Local(local::Store),
+}
+enum Ticket {
+    Remote(api::Ticket),
+    Local(local::Ticket),
+}
+impl Backend {
+    fn apply(&self, v: &Vault, change: Change) -> anyhow::Result<(Vault, Option<Uuid>)> {
+        match self {
+            Self::Remote(s) => s.apply(v, change),
+            Self::Local(s) => s.apply(v, change),
+        }
+    }
+    fn offline(&self) -> bool {
+        match self {
+            Self::Remote(s) => s.offline,
+            Self::Local(s) => !s.form.write,
+        }
+    }
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Local(_) => "KeePass · 本機 KDBX",
+            Self::Remote(s) if v2::active(&s.key) => "V2 · 帳戶證明已驗證",
+            _ => "V1 · 傳統欄位加密",
+        }
+    }
+}
+struct Connection {
+    sync: background::Sync,
+    session: Arc<Backend>,
+    vault: Arc<Vault>,
+}
+type Job = anyhow::Result<(Connection, Option<Uuid>)>;
+struct Cwarden {
+    ticker: Option<Arc<()>>,
+    auto_sync: bool,
+    logo: Bitmap,
+    tabs: Vec<workspace::Tab>,
+    index: usize,
+    collapsed: bool,
+    tab_list: bool,
+    watch: workspace::Watch,
+    notice: Option<&'static str>,
+    server: usize,
+    local: local::Form,
+    confirm: String,
+    save_cache: bool,
+    custom: String,
+    email: String,
+    password: String,
+    code: String,
+    device_code: bool,
+    device: Uuid,
+    connection: Option<Connection>,
+    ticket: Option<Arc<Ticket>>,
+    enrolling: Option<Receiver<anyhow::Result<Ticket>>>,
+    pending: Option<Receiver<Job>>,
+    error: String,
+    browser: Browser,
+    bridge: bridge::Bridge,
+    signing: Option<(bridge::Request, Receiver<serde_json::Value>, Arc<()>)>,
+    last: Instant,
+    clipboard: Clip,
+    locked: bool,
+    epoch: u64,
+}
+impl Cwarden {
+    fn new() -> Self {
+        Self {
+            tabs: vec![],
+            ticker: None,
+            auto_sync: true,
+            index: 0,
+            collapsed: false,
+            tab_list: false,
+            watch: Default::default(),
+            notice: None,
+            logo: Bitmap::from_png(include_bytes!("../assets/cwarden.png")).expect("vault icon"),
+            server: 0,
+            local: Default::default(),
+            confirm: String::new(),
+            save_cache: false,
+            custom: String::new(),
+            email: String::new(),
+            password: String::new(),
+            code: String::new(),
+            device_code: false,
+            device: device_id(),
+            connection: None,
+            ticket: None,
+            enrolling: None,
+            pending: None,
+            error: String::new(),
+            browser: Browser::default(),
+            bridge: Default::default(),
+            signing: None,
+            last: Instant::now(),
+            clipboard: Clip::default(),
+            locked: false,
+            epoch: 0,
+        }
+    }
+    fn lock(&mut self) {
+        for t in &mut self.tabs {
+            t.lock();
+        }
+        self.watch = Default::default();
+        self.notice = None;
+        self.tab_list = false;
+        if self.connection.is_none() && !self.locked {
+            self.password.zeroize();
+            self.confirm.zeroize();
+            self.code.zeroize();
+            self.pending = None;
+            return;
+        }
+        self.pending = None;
+        self.enrolling = None;
+        self.connection = None;
+        self.confirm.zeroize();
+        self.password.zeroize();
+        self.code.zeroize();
+        self.browser = Browser::default();
+        self.bridge.request = None;
+        self.signing = None;
+        self.clipboard.clear(true);
+        self.locked = true;
+        self.error.clear();
+        self.epoch += 1;
+    }
+    fn spawn(&mut self, f: impl FnOnce() -> Job + Send + 'static) {
+        self.error.clear();
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+    }
+    fn address(&self) -> &str {
+        match self.server {
+            0 => api::KIRI,
+            1 => &self.custom,
+            2 => api::US,
+            _ => api::EU,
+        }
+    }
+    fn login(&mut self, offline: bool) {
+        self.ticket = None;
+        if self.server == 4 {
+            let form = self.local.clone();
+            if let Ok(path) = self.local.path.canonicalize()
+                && self
+                    .tabs
+                    .iter()
+                    .any(|t| t.server == 4 && t.local.path.canonicalize().is_ok_and(|p| p == path))
+            {
+                self.error = "這個保險庫已在其他分頁開啟".into();
+                return;
+            }
+            let pass = Zeroizing::new(std::mem::take(&mut self.password));
+            let confirm = Zeroizing::new(std::mem::take(&mut self.confirm));
+            if form.create && confirm != pass {
+                self.error = "兩次主密碼不一致".into();
+                return;
+            }
+            self.spawn(move || {
+                let (store, v) = form.open(pass)?;
+                Ok((
+                    Connection {
+                        sync: Default::default(),
+                        session: Arc::new(Backend::Local(store)),
+                        vault: Arc::new(v),
+                    },
+                    None,
+                ))
+            });
+            return;
+        }
+        if self.tabs.iter().any(|t| {
+            t.server == self.server
+                && t.email.trim().eq_ignore_ascii_case(self.email.trim())
+                && (t.server != 1 || self.custom.trim() == t.custom.trim())
+                && (t.locked || t.connection.is_some())
+        }) {
+            self.error = "這個帳號已在其他分頁開啟".into();
+            return;
+        }
+        let server = self.address();
+        let login = Login {
+            server: server.to_owned(),
+            email: self.email.clone(),
+            password: Zeroizing::new(std::mem::take(&mut self.password)),
+            code: std::mem::take(&mut self.code),
+            device_code: self.device_code,
+            device: self.device,
+            offline,
+            save_cache: self.save_cache,
+        };
+        self.spawn(move || {
+            let (s, v) = api::connect(login)?;
+            Ok((
+                Connection {
+                    sync: Default::default(),
+                    session: Arc::new(Backend::Remote(s)),
+                    vault: Arc::new(v),
+                },
+                None,
+            ))
+        });
+    }
+    fn change(&mut self, change: Change) {
+        let Some(c) = &self.connection else { return };
+        self.watch.probe = None;
+        self.watch.keep_draft = matches!(change, Change::RefreshDraft(..));
+        self.notice = match &change {
+            Change::Files(_, attachments::Operation::Export(..)) => Some("已匯出未加密的附件"),
+            Change::Files(..) => Some("已更新附件"),
+            Change::RefreshDraft(..) => Some("已載入其他變更並保留草稿"),
+            Change::Sync if self.watch.automatic => Some("已載入外部變更"),
+            Change::Sync => None,
+            _ if c.vault.local => Some("已儲存 · 備份已建立"),
+            _ => None,
+        };
+        let session = c.session.clone();
+        let vault = c.vault.clone();
+        self.spawn(move || {
+            let (vault, id) = session.apply(&vault, change)?;
+            Ok((
+                Connection {
+                    sync: Default::default(),
+                    session,
+                    vault: Arc::new(vault),
+                },
+                id,
+            ))
+        });
+    }
+    fn hello_login(&mut self) {
+        let Some(ticket) = self.ticket.clone() else {
+            return;
+        };
+        let window = hello::owner();
+        self.password.zeroize();
+        self.code.zeroize();
+        self.spawn(move || {
+            let (s, v) = match ticket.as_ref() {
+                Ticket::Remote(t) => t.resume(window).map(|(s, v)| (Backend::Remote(s), v))?,
+                Ticket::Local(t) => t.resume(window).map(|(s, v)| (Backend::Local(s), v))?,
+            };
+            Ok((
+                Connection {
+                    sync: Default::default(),
+                    session: Arc::new(s),
+                    vault: Arc::new(v),
+                },
+                None,
+            ))
+        });
+    }
+    fn enroll(&mut self) {
+        let Some(c) = &self.connection else { return };
+        let session = c.session.clone();
+        let window = hello::owner();
+        let (tx, rx) = mpsc::channel();
+        self.enrolling = Some(rx);
+        self.error.clear();
+        std::thread::spawn(move || {
+            let _ = tx.send(match session.as_ref() {
+                Backend::Remote(s) => api::Ticket::enroll(s, window).map(Ticket::Remote),
+                Backend::Local(s) => s.enroll(window).map(Ticket::Local),
+            });
+        });
+    }
+    fn poll(&mut self, ui: &mut Ui<'_>) {
+        if let Some(rx) = &self.enrolling {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    ui.request_repaint_after(Duration::from_millis(60));
+                    return;
+                }
+                Ok(Ok(ticket)) => {
+                    self.ticket = Some(Arc::new(ticket));
+                    ui.toast("Windows Hello 已啟用").success();
+                }
+                Ok(Err(e)) => self.error = e.to_string(),
+                Err(_) => self.error = "Windows Hello 未完成".into(),
+            }
+            self.enrolling = None;
+        }
+        let Some(rx) = &self.pending else { return };
+        let result = match rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                ui.request_repaint_after(Duration::from_millis(40));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("作業中斷，請重新同步")),
+            Ok(r) => r,
+        };
+        self.pending = None;
+        if let Some((request, rx, _)) = self.signing.take()
+            && result.is_ok()
+        {
+            match rx
+                .try_recv()
+                .map_err(|_| anyhow::anyhow!("驗證未完成"))
+                .and_then(|reply| request.finish(reply))
+            {
+                Ok(()) => self.notice = Some("已回覆通行金鑰請求"),
+                Err(e) => {
+                    self.error = e.to_string();
+                    self.notice = Some("請回到網站重試");
+                }
+            }
+        }
+        let automatic = self.watch.automatic;
+        let keep_draft = self.watch.keep_draft;
+        self.watch.automatic = false;
+        if !automatic {
+            self.last = Instant::now();
+        }
+        match result {
+            Ok((c, id)) => {
+                self.watch.reset();
+                if self.connection.is_some() {
+                    ui.toast(if let Some(notice) = self.notice.take() {
+                        notice
+                    } else if c.vault.local {
+                        "已重新讀取 KeePass 檔案"
+                    } else {
+                        "已與伺服器同步"
+                    })
+                    .success();
+                }
+                self.locked = false;
+                if let Backend::Local(s) = c.session.as_ref() {
+                    self.local = s.form.clone();
+                    self.email = self.local.label();
+                    self.server = 4;
+                }
+                if matches!(&self.browser.page,Page::Folder(id) if !c.vault.folders.iter().any(|(key,_)|key==id))
+                {
+                    self.browser.page = Page::All;
+                }
+                self.connection = Some(c);
+                self.browser.file_prompt = None;
+                if !keep_draft {
+                    self.browser.draft = None;
+                    self.browser.folder = None;
+                }
+                if let Some(id) = id {
+                    let v = &self.connection.as_ref().unwrap().vault;
+                    if !self.browser.matches(v).iter().any(|i| i.id == id) {
+                        self.browser.page = Page::All;
+                        self.browser.search.clear();
+                    }
+                    self.browser.select(Some(id));
+                }
+                self.browser.confirm = None;
+                self.browser.reveal = false;
+                self.epoch += 1;
+            }
+            Err(e) => {
+                if automatic {
+                    self.watch.issue = e.to_string();
+                    self.watch.stale = true;
+                } else {
+                    self.error = e.to_string();
+                }
+            }
+        }
+    }
+}
+impl App for Cwarden {
+    fn update(&mut self, app: &mut cpui::AppControl<'_>) {
+        if app.windows().is_empty() {
+            app.quit();
+            return;
+        }
+        self.tick(app);
+        let accept = self
+            .connection
+            .as_ref()
+            .is_some_and(|c| c.vault.local || !c.session.offline())
+            && self.pending.is_none()
+            && self.enrolling.is_none()
+            && !self.browser.editing()
+            && !self.watch.stale
+            && !self.watch.checking
+            && !self.tab_list
+            && self.last.elapsed() < Duration::from_secs(300);
+        if let Err(e) = self.bridge.update(
+            app,
+            accept,
+            self.connection.as_ref().map(|c| c.vault.as_ref()),
+            self.connection
+                .as_ref()
+                .is_some_and(|c| !c.session.offline()),
+        ) {
+            self.error = e.to_string();
+        }
+    }
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.poll(ui);
+        self.clipboard.clear(false);
+        self.expire_tabs();
+        if self.connection.is_some() || self.clipboard.pending() || !self.tabs.is_empty() {
+            ui.request_repaint_after(Duration::from_secs(1));
+        }
+        if self.connection.is_none()
+            && !self.tabs.is_empty()
+            && ui.shortcut_pressed(Shortcut::command('l'))
+        {
+            self.lock();
+        }
+        if self.connection.is_some() {
+            if self.last.elapsed() >= Duration::from_secs(300)
+                || ui.shortcut_pressed(Shortcut::command('l'))
+            {
+                self.lock();
+            } else {
+                let input = ui.input();
+                if input.pressed
+                    || input.scroll != 0.0
+                    || !input.text.is_empty()
+                    || !input.shortcuts.is_empty()
+                    || !input.keys.is_empty()
+                {
+                    self.last = Instant::now();
+                }
+            }
+        }
+        self.watch_file(ui);
+        ui.set_title(self.title());
+        ui.column().fill().gap(0).children(|ui| {
+            self.titlebar(ui);
+            ui.key(self.epoch, |ui| {
+                if self.tab_list {
+                    self.tab_picker(ui);
+                    return;
+                }
+                if let Some(c) = &self.connection {
+                    let vault = c.vault.clone();
+                    if self.bridge.request.is_some() {
+                        let mut choice = None;
+                        let writable = !c.session.offline();
+                        if self
+                            .bridge
+                            .confirm(ui, &vault, &self.email, writable, &mut choice)
+                        {
+                            match choice {
+                                Some(bridge::Decision::Key(choice)) => self.use_passkey(choice),
+                                Some(bridge::Decision::Save(target)) if writable => {
+                                    if let Some(req) = self.bridge.request.take() {
+                                        match req.prepare_save(&vault, target) {
+                                            Ok(i) => self.change(Change::Save(Box::new(i))),
+                                            Err(e) => self.error = e.to_string(),
+                                        }
+                                    }
+                                }
+                                _ => self.bridge.request = None,
+                            }
+                        }
+                    } else {
+                        self.workspace(ui, &vault);
+                    }
+                } else {
+                    self.signin(ui);
+                }
+            });
+            self.statusline(ui);
+        });
+        if self.pending.is_some() || self.enrolling.is_some() {
+            ui.request_repaint_after(Duration::from_millis(40));
+        }
+    }
+}
+fn device_id() -> Uuid {
+    // Keep the same device identifier across logins, independently of the opt-in cache.
+    let Some(root) = std::env::var_os("LOCALAPPDATA") else {
+        return Uuid::new_v4();
+    };
+    let dir = std::path::PathBuf::from(root).join("Cwarden");
+    let path = dir.join("device-id");
+    if let Ok(s) = std::fs::read_to_string(&path)
+        && let Ok(id) = s.trim().parse()
+    {
+        return id;
+    }
+    let id = Uuid::new_v4();
+    if std::fs::create_dir_all(dir).is_ok() {
+        let _ = std::fs::write(path, id.to_string());
+    }
+    id
+}
+fn theme(dark: bool) -> Theme {
+    // DEEIX-AI/Winc winc-theme: Night and Day default palettes.
+    let mut t = if dark { Theme::dark() } else { Theme::light() }
+        .with_accent(Color::hex(if dark { 0x3D6FC4 } else { 0x2B66D2 }))
+        .with_radius(7)
+        .with_font_size(14);
+    let colors = if dark {
+        [
+            0x15171c, 0x1b1e24, 0x23272e, 0x343941, 0xd4d8df, 0x959ca8, 0x78aef2, 0x2c4468,
+            0xf07f7f, 0xe2ba6a, 0x5fbfa0,
+        ]
+    } else {
+        [
+            0xe9ebef, 0xfbfbfc, 0xffffff, 0xd2d5dc, 0x24272e, 0x5c6370, 0x2b66d2, 0xc9dcfa,
+            0xc2373a, 0x9a6200, 0x16805f,
+        ]
+    };
+    [
+        t.background,
+        t.surface,
+        t.muted,
+        t.border,
+        t.foreground,
+        t.muted_foreground,
+        t.ring,
+        t.selection,
+        t.danger,
+        t.warning,
+        t.success,
+    ] = colors.map(Color::hex);
+    t.secondary = t.muted;
+    t.secondary_foreground = t.foreground;
+    t.accent_foreground = Color::hex(0xffffff);
+    t
+}
+fn main() -> Result<(), cpui::Error> {
+    if let Some(arg) = std::env::args().nth(1)
+        && arg.starts_with("chrome-extension://")
+    {
+        bridge::native(&arg);
+        return Ok(());
+    }
+    let mut app = Cwarden::new();
+    if let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from)
+        && path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("kdbx"))
+    {
+        app.local.path = path;
+        app.server = 4;
+    }
+    let options = Options::new("Cwarden")
+        .decorations(false)
+        .size(1190, 800)
+        .min_size(960, 640)
+        .locale(Locale::zh_tw())
+        .themes(theme(false), theme(true))
+        .icon(app.logo.clone());
+    cpui::run(options, app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui_test::{Harness, Role, Setup};
+    fn screen(dark: bool) -> Harness<Cwarden> {
+        Harness::with(
+            Setup::new()
+                .size(1190, 800)
+                .fonts(cpui::FontSet::default())
+                .theme(theme(dark)),
+            Cwarden::new(),
+        )
+    }
+    fn snapshot(h: &Harness<Cwarden>, name: &str) {
+        if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
+            h.assert_snapshot(name);
+        }
+    }
+    #[test]
+    fn sign_in() {
+        let mut h = screen(false);
+        h.frame();
+        snapshot(&h, "signin");
+        h.get(Role::Button, "登入");
+        h.resize(960, 640);
+        h.get(Role::Button, "登入");
+    }
+    #[test]
+    fn keepass_open_edit_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = screen(true);
+        h.app.server = 4;
+        h.app.local.path = dir.path().join("test.kdbx");
+        h.app.local.create = true;
+        h.app.password = "test fixture".into();
+        h.app.confirm = h.app.password.clone();
+        h.frame();
+        h.click(Role::Button, "建立 KeePass 保險庫");
+        let wait = |h: &mut Harness<Cwarden>| {
+            for _ in 0..180 {
+                h.frame();
+                if h.app.pending.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            assert!(h.app.error.is_empty(), "{}", h.app.error);
+            h.frame();
+        };
+        wait(&mut h);
+        assert!(h.app.connection.as_ref().unwrap().vault.local);
+        h.shortcut(Shortcut::command('n'));
+        h.frame();
+        h.app.browser.draft.as_mut().unwrap().name = "Example".into();
+        h.frame();
+        h.click(Role::Button, "儲存");
+        wait(&mut h);
+        assert_eq!(
+            h.app.connection.as_ref().unwrap().vault.items[0].name,
+            "Example"
+        );
+        h.shortcut(Shortcut::command('l'));
+        h.frame();
+        assert!(h.app.connection.is_none() && !h.app.local.create);
+        h.app.password = "test fixture".into();
+        h.frame();
+        h.click(Role::Button, "開啟 KeePass");
+        wait(&mut h);
+        assert_eq!(h.app.connection.as_ref().unwrap().vault.items.len(), 1);
+    }
+    #[test]
+    fn browser_save_and_update() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut h = screen(true);
+        h.app.server = 4;
+        h.app.local = local::Form {
+            path: dir.path().join("Browser.kdbx"),
+            write: true,
+            create: true,
+            ..Default::default()
+        };
+        h.app.password = "browser-test".into();
+        h.app.confirm = h.app.password.clone();
+        let wait = |h: &mut Harness<Cwarden>| {
+            for _ in 0..300 {
+                h.frame();
+                if h.app.pending.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert!(
+                h.app.pending.is_none() && h.app.error.is_empty(),
+                "{}",
+                h.app.error
+            );
+            h.frame();
+        };
+        h.app.login(false);
+        wait(&mut h);
+        for (password, button, screen) in [
+            ("fixture-1", "儲存登入資料", "save"),
+            ("fixture-2", "更新密碼", "update"),
+        ] {
+            let req = bridge::Request::example_save(password);
+            assert!(req.needs_prompt(&h.app.connection.as_ref().unwrap().vault));
+            h.app.bridge.request = Some(req);
+            h.frame();
+            h.frame();
+            snapshot(&h, screen);
+            h.click(Role::Button, button);
+            wait(&mut h);
+            let vault = &h.app.connection.as_ref().unwrap().vault;
+            assert_eq!(vault.items.len(), 1);
+            assert_eq!(vault.items[0].get("password"), password);
+            assert!(!bridge::Request::example_save(password).needs_prompt(vault));
+        }
+        h.app.bridge.request = Some(bridge::Request::example_save("discard"));
+        h.frame();
+        h.frame();
+        h.click(Role::Button, "這次不要");
+        wait(&mut h);
+        assert!(h.app.bridge.request.is_none());
+        assert_eq!(
+            h.app.connection.as_ref().unwrap().vault.items[0].get("password"),
+            "fixture-2"
+        );
+        Ok(())
+    }
+    #[test]
+    fn tabs_and_external_changes() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut h = screen(true);
+        let open = |name: &str| -> anyhow::Result<local::Form> {
+            let path = dir.path().join(name);
+            std::fs::write(&path, include_bytes!("../tests/fixtures/external.kdbx"))?;
+            Ok(local::Form {
+                path,
+                write: true,
+                ..Default::default()
+            })
+        };
+        let wait = |h: &mut Harness<Cwarden>| {
+            for _ in 0..300 {
+                h.frame();
+                if h.app.pending.is_none() && h.app.watch.probe.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert!(h.app.error.is_empty(), "{}", h.app.error);
+            h.frame();
+        };
+        let first = open("Personal.kdbx")?;
+        h.app.server = 4;
+        h.app.local = first.clone();
+        h.app.password = "test-interop".into();
+        h.app.login(false);
+        wait(&mut h);
+        h.app.browser.search = "Exam".into();
+        h.app.browser.reveal = true;
+        h.shortcut(Shortcut::command('t'));
+        h.frame();
+        assert!(h.app.connection.is_none());
+        assert_eq!(h.app.tabs.len(), 1);
+        h.app.local = open("Work.kdbx")?;
+        h.app.password = "test-interop".into();
+        h.app.login(false);
+        wait(&mut h);
+        assert_eq!(h.app.email, "Work.kdbx");
+        assert!(h.app.browser.search.is_empty());
+        snapshot(&h, "attachments");
+        h.resize(960, 640);
+        h.frame();
+        snapshot(&h, "compact-files");
+        h.resize(1190, 800);
+        h.frame();
+        h.click(Role::Button, "重新命名附件");
+        h.frame();
+        let Some(attachments::Prompt::Rename(_, new)) = &mut h.app.browser.file_prompt else {
+            panic!("rename prompt")
+        };
+        *new = "demo.txt".into();
+        h.frame();
+        h.click(Role::Button, "重新命名");
+        wait(&mut h);
+        assert_eq!(
+            h.app.connection.as_ref().unwrap().vault.items[0].attachments[0].0,
+            "demo.txt"
+        );
+        h.click(Role::Button, "移除附件");
+        h.frame();
+        h.click(Role::Button, "確認移除");
+        wait(&mut h);
+        assert!(
+            h.app.connection.as_ref().unwrap().vault.items[0]
+                .attachments
+                .is_empty()
+        );
+        let (inactive, existing) = first.clone().open(Zeroizing::new("test-interop".into()))?;
+        inactive.apply(&existing, Change::Folder("inactive".into()))?;
+        h.app.tabs[0].watch.invalidate();
+        for _ in 0..60 {
+            h.frame();
+            if h.app.tabs[0].watch.stale {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(h.app.tabs[0].watch.stale);
+        h.frame();
+        h.click(Role::Button, "● Personal.kdbx");
+        wait(&mut h);
+        assert!(
+            h.app
+                .connection
+                .as_ref()
+                .unwrap()
+                .vault
+                .folders
+                .iter()
+                .any(|f| f.1 == "inactive")
+        );
+        assert_eq!(h.app.browser.search, "Exam");
+        assert!(!h.app.browser.reveal);
+        let (other, v) = first.clone().open(Zeroizing::new("test-interop".into()))?;
+        let mut i = v.items[0].clone();
+        i.name = "Example updated".into();
+        let (v, _) = other.apply(&v, Change::Save(Box::new(i)))?;
+        h.app.watch.invalidate();
+        wait(&mut h);
+        assert_eq!(
+            h.app.connection.as_ref().unwrap().vault.items[0].name,
+            "Example updated"
+        );
+        let mut draft = v.items[0].clone();
+        draft.name = "draft".into();
+        h.app.browser.draft = Some(Box::new(draft));
+        other.apply(&v, Change::Folder("external".into()))?;
+        h.app.watch.invalidate();
+        wait(&mut h);
+        assert!(h.app.watch.stale);
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "draft");
+        snapshot(&h, "external");
+        h.app.switch(1);
+        assert_eq!(h.app.index, 0);
+        h.click(Role::Button, "保留草稿並同步");
+        wait(&mut h);
+        assert!(!h.app.watch.stale);
+        let draft = h.app.browser.draft.as_ref().unwrap();
+        assert_eq!(draft.name, "draft");
+        let mut conflict = v.items[0].clone();
+        conflict.notes = "other program".into();
+        other.apply(&v, Change::Save(Box::new(conflict)))?;
+        let current = h.app.connection.as_ref().unwrap();
+        assert!(
+            current
+                .session
+                .apply(
+                    &current.vault,
+                    Change::RefreshDraft(draft.id, draft.folder.clone())
+                )
+                .is_err()
+        );
+        h.app.browser.draft = None;
+        h.app.watch.invalidate();
+        wait(&mut h);
+        assert!(
+            h.app
+                .connection
+                .as_ref()
+                .unwrap()
+                .vault
+                .folders
+                .iter()
+                .any(|f| f.1 == "external")
+        );
+        h.app.lock();
+        h.frame();
+        assert!(
+            h.app
+                .tabs
+                .iter()
+                .all(|t| t.connection.is_none() && t.locked)
+        );
+        assert!(!h.app.title().contains("Personal"));
+        h.app.switch(1);
+        assert!(h.app.locked && h.app.connection.is_none());
+        h.app.close_tab(1);
+        assert!(h.app.tabs.is_empty());
+        h.app.close_tab(0);
+        assert!(h.app.locked && h.app.local.path == first.path);
+        h.frame();
+        h.get(Role::Button, "開啟 KeePass");
+        Ok(())
+    }
+    #[test]
+    fn keepass_screen() {
+        let mut h = screen(false);
+        h.app.server = 4;
+        h.frame();
+        h.frame();
+        h.get(Role::Button, "開啟 KeePass");
+        snapshot(&h, "keepass");
+        h.app.local.create = true;
+        h.frame();
+        h.get(Role::Button, "建立 KeePass 保險庫");
+    }
+    #[test]
+    fn search_and_filter() {
+        let mut v = Vault::default();
+        let mut i = Item::new();
+        i.name = "GitHub".into();
+        i.favorite = true;
+        i.data.insert("password", "nevermatch".into());
+        v.items.push(i);
+        let mut b = Browser {
+            search: "ghb is:favorite".into(),
+            ..Browser::default()
+        };
+        assert_eq!(b.matches(&v).len(), 1);
+        b.search = "nevermatch".into();
+        assert!(b.matches(&v).is_empty());
+        b.search = "type:card".into();
+        assert!(b.matches(&v).is_empty());
+        v.items[0].deleted = true;
+        assert!(!Page::All.accepts(&v.items[0]));
+        assert!(Page::Trash.accepts(&v.items[0]));
+    }
+    #[test]
+    #[ignore = "requires Kiri DevServer"]
+    fn kiri_ui() {
+        let mut h = screen(true);
+        h.app.email = "usagi@chiikawarden.test".into();
+        h.app.password = std::env::var("TRIWARDEN_DEV_PASSWORD")
+            .unwrap_or_else(|_| "chiikawa-dev-password".into());
+        h.frame();
+        h.click(Role::Button, "登入");
+        for _ in 0..200 {
+            if h.app.pending.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            h.frame();
+        }
+        assert!(h.app.connection.is_some(), "{}", h.app.error);
+        h.frame();
+        snapshot(&h, "vault");
+        h.shortcut(Shortcut::command('w'));
+        h.frame();
+        assert!(h.app.locked && h.app.connection.is_none());
+        assert_eq!(h.app.email, "usagi@chiikawarden.test");
+        h.get(Role::Button, "重新登入");
+        snapshot(&h, "last-tab");
+        h.app.password = std::env::var("TRIWARDEN_DEV_PASSWORD")
+            .unwrap_or_else(|_| "chiikawa-dev-password".into());
+        h.click(Role::Button, "重新登入");
+        for _ in 0..200 {
+            h.frame();
+            if h.app.pending.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        assert!(h.app.connection.is_some(), "{}", h.app.error);
+        h.app.bridge.request = Some(bridge::Request::example_passkey());
+        h.frame();
+        h.frame();
+        h.get(Role::Button, "以 Windows Hello 確認並新增登入項目");
+        snapshot(&h, "passkey");
+        h.key(cpui::Key::Escape);
+        h.frame();
+        assert!(h.app.bridge.request.is_none());
+        assert!(h.app.signing.is_none());
+        h.app.browser.page = Page::Integrations;
+        h.frame();
+        h.frame();
+        snapshot(&h, "integrations");
+        h.app.browser.page = Page::All;
+        h.frame();
+        h.shortcut(Shortcut::command('f'));
+        h.frame();
+        h.type_text("ghb");
+        h.frame();
+        assert_eq!(h.app.browser.search, "ghb");
+        h.click(Role::Button, "編輯");
+        h.frame();
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "GitHub");
+        snapshot(&h, "edit");
+        h.click(Role::Button, "取消");
+        h.frame();
+        h.key(cpui::Key::Escape);
+        h.resize(960, 640);
+        snapshot(&h, "compact");
+        h.shortcut(Shortcut::command('n'));
+        h.frame();
+        assert!(h.app.browser.draft.as_ref().unwrap().id.is_nil());
+        h.shortcut(Shortcut::command('l'));
+        h.frame();
+        assert!(
+            h.app.connection.is_none()
+                && h.app.browser.draft.is_none()
+                && h.app.password.is_empty()
+        );
+    }
+}
