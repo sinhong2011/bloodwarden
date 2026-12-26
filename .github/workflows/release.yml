@@ -23,9 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.ci.outputs.run }}
+      annotation: ${{ steps.ci.outputs.annotation }}
     steps:
       - uses: actions/checkout@v4
         with:
+          # Checking out a tag push by event SHA can replace the annotated ref
+          # with its peeled commit. Fetch all tags from main instead.
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - id: ci
@@ -37,6 +41,8 @@ jobs:
           ref="refs/tags/$TAG"
           test "$(git cat-file -t "$ref")" = tag
           sha=$(git rev-parse "$ref^{commit}")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$sha" = "$GITHUB_SHA"; fi
+          echo "annotation=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
           git merge-base --is-ancestor "$sha" origin/main
           test "$(git show "$sha:extension/manifest.json" | jq -r .version)" = "${TAG#v}"
           run=$(gh run list --workflow ci.yml --branch main --commit "$sha" --event push --status success --json databaseId --jq '.[0].databaseId // empty')
@@ -58,6 +64,7 @@ jobs:
       - name: Verify and publish the tested binaries
         env:
           GH_TOKEN: ${{ github.token }}
+          ANNOTATION: ${{ needs.verify.outputs.annotation }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -67,5 +74,7 @@ jobs:
           sha256sum "$desktop" "$extension" | diff - SHA256SUMS.txt
           unzip -tq "$desktop"
           unzip -tq "$extension"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$ANNOTATION"
+          gh api "repos/$GH_REPO/git/tags/$ANNOTATION" --jq .message > notes.md
           gh release create "$TAG" "$desktop" "$extension" SHA256SUMS.txt \
-            --verify-tag --title "Cwarden $TAG" --notes-from-tag
+            --verify-tag --title "Cwarden $TAG" --notes-file notes.md
