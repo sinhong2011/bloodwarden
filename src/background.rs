@@ -135,7 +135,7 @@ impl Cwarden {
                 }
             });
         }
-        if self.connection.is_some() && self.last.elapsed() >= Duration::from_secs(300) {
+        if self.connection.is_some() && self.last.elapsed() >= self.desktop.time.idle() {
             self.lock();
         }
         self.expire_tabs();

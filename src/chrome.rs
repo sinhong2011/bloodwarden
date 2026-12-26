@@ -435,8 +435,10 @@ impl Cwarden {
                                 });
                         }
                     });
-                    ui.text(crate::lang::tr(
-                        "Ctrl+1–9 切換分頁     Ctrl+L 鎖定全部     閒置 5 分鐘自動鎖定",
+                    ui.text(crate::lang::localized!(
+                        "Ctrl+1–9 切換分頁     Ctrl+L 鎖定全部     閒置 {} 分鐘自動鎖定",
+                        "Ctrl+1–9 Switch tabs     Ctrl+L Lock all     Auto-lock after {} min",
+                        self.desktop.time.minutes
                     ))
                     .text_sm()
                     .muted();

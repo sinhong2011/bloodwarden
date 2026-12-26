@@ -7,14 +7,24 @@ use std::{
 };
 use totp_rs::{Algorithm, Secret, TOTP};
 
-#[derive(Default)]
-pub struct Clip(Option<(NonZeroU32, Instant)>);
+pub struct Clip {
+    owned: Option<(NonZeroU32, Instant)>,
+    pub seconds: u32,
+}
+impl Default for Clip {
+    fn default() -> Self {
+        Self {
+            owned: None,
+            seconds: 30,
+        }
+    }
+}
 impl Clip {
     pub fn generate(&mut self) -> bool {
         self.write(&Generator::fresh()).is_some()
     }
     pub fn remaining(&self) -> u64 {
-        self.0
+        self.owned
             .filter(|(seq, _)| raw::seq_num() == Some(*seq))
             .map(|(_, until)| until.saturating_duration_since(Instant::now()).as_secs() + 1)
             .unwrap_or(0)
@@ -25,8 +35,8 @@ impl Clip {
         raw::set(marker.get(), &[1, 0, 0, 0]).ok()?;
         raw::set_string_with(text, NoClear).ok()?;
         let seq = raw::seq_num()?;
-        let ttl = Duration::from_secs(30);
-        self.0 = Some((seq, Instant::now() + ttl));
+        let ttl = Duration::from_secs(u64::from(self.seconds));
+        self.owned = Some((seq, Instant::now() + ttl));
         // The window may stop receiving frames while minimized.
         std::thread::spawn(move || {
             std::thread::sleep(ttl);
@@ -44,7 +54,12 @@ impl Clip {
     }
     pub fn try_copy(&mut self, ui: &mut Ui<'_>, text: &str) -> bool {
         if self.write(text).is_some() {
-            ui.toast(crate::lang::tr("已複製，30 秒後清除")).success();
+            ui.toast(crate::lang::localized!(
+                "已複製，{} 秒後清除",
+                "Copied. Clears in {} seconds.",
+                self.seconds
+            ))
+            .success();
             true
         } else {
             ui.toast(crate::lang::tr("無法使用剪貼簿，請再試一次"))
@@ -53,15 +68,15 @@ impl Clip {
         }
     }
     pub fn clear(&mut self, force: bool) {
-        if let Some((seq, expires)) = self.0
+        if let Some((seq, expires)) = self.owned
             && (force || Instant::now() >= expires)
             && clear_if_owned(seq)
         {
-            self.0 = None;
+            self.owned = None;
         }
     }
     pub fn pending(&self) -> bool {
-        self.0.is_some()
+        self.owned.is_some()
     }
 }
 fn clear_if_owned(seq: NonZeroU32) -> bool {

@@ -15,14 +15,47 @@ pub enum Command {
     Sync,
     Palette,
     GlobalPalette,
+    Sleep,
     Generate,
     Status,
     Quit,
 }
 pub struct Event(pub Command, pub Option<SyncSender<String>>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    pub minutes: u32,
+    pub seconds: u32,
+    pub sleep: bool,
+}
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            minutes: 5,
+            seconds: 30,
+            sleep: true,
+        }
+    }
+}
+impl Timeouts {
+    pub fn idle(&self) -> Duration {
+        Duration::from_secs(u64::from(self.minutes) * 60)
+    }
+    fn load(k: &winreg::RegKey) -> Self {
+        let mut values = Self::default();
+        if let Ok(n @ (1 | 2 | 5 | 10 | 15 | 30 | 60)) = k.get_value::<u32, _>("IdleMinutes") {
+            values.minutes = n;
+        }
+        if let Ok(n @ (10 | 15 | 30 | 60 | 90)) = k.get_value::<u32, _>("ClipboardSeconds") {
+            values.seconds = n;
+        }
+        values.sleep = k.get_value::<u32, _>("LockOnSleep").unwrap_or(1) != 0;
+        values
+    }
+}
 #[derive(Default)]
 pub struct Desktop {
     pub start: bool,
+    pub time: Timeouts,
     pub keys: hotkeys::Bindings,
     pub tray: Option<Tray>,
     rx: Option<Receiver<Event>>,
@@ -37,6 +70,7 @@ impl Desktop {
             .open_subkey(r"Software\Cwarden")
         {
             self.keys.load(&k);
+            self.time = Timeouts::load(&k);
             self.close_to_tray = k.get_value::<u32, _>("CloseToTray").unwrap_or(0) == 1;
             lang::set(
                 k.get_value::<String, _>("Language")
@@ -48,6 +82,9 @@ impl Desktop {
         let (k, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .create_subkey(r"Software\Cwarden")?;
         k.set_value("Language", &if lang::english() { "en" } else { "zh-TW" })?;
+        k.set_value("IdleMinutes", &self.time.minutes)?;
+        k.set_value("ClipboardSeconds", &self.time.seconds)?;
+        k.set_value("LockOnSleep", &u32::from(self.time.sleep))?;
         k.set_value("CloseToTray", &u32::from(self.close_to_tray))
     }
     pub fn defer_close(&mut self) -> bool {
@@ -88,7 +125,7 @@ impl Cwarden {
             let result = self.dispatch(cmd, app);
             if let Some(tx) = reply {
                 let _ = tx.try_send(result);
-            } else if result.starts_with("error") {
+            } else if result.starts_with("error") && result != "error: busy" {
                 self.error = tr("先儲存或取消目前操作。").into();
                 app.show_window(Window::MAIN);
                 app.focus_window(Window::MAIN);
@@ -105,6 +142,7 @@ impl Cwarden {
                     "tabs":1+self.tabs.len(),
                     "tray":self.desktop.tray.is_some(),
                     "palette":self.palette.is_some(),
+                    "floating":self.floating(),
                     "hotkeys":self.desktop.keys.active.map(|c|c.map(|k|k.label()).filter(|s|!s.is_empty())),
                     "language":if lang::english(){"en"}else{"zh-TW"}
                 })
@@ -150,30 +188,28 @@ impl Cwarden {
                     return "error: clipboard unavailable".into();
                 }
             }
-            Command::Show | Command::GlobalPalette | Command::Palette => {
-                let hidden = !app.is_window_visible(Window::MAIN);
+            Command::Show => {
                 app.show_window(Window::MAIN);
                 app.focus_window(Window::MAIN);
-                if cmd != Command::Show {
-                    if !self.idle() {
-                        return if cmd == Command::GlobalPalette {
-                            "ok"
-                        } else {
-                            "error: busy"
-                        }
-                        .into();
+            }
+            Command::GlobalPalette | Command::Palette => {
+                if !self.idle() {
+                    return "error: busy".into();
+                }
+                if cmd == Command::GlobalPalette && self.floating() {
+                    self.palette = None;
+                    app.close_window(palette::window());
+                } else {
+                    self.open_palette();
+                    if let Some(p) = &mut self.palette {
+                        p.floating = true;
                     }
-                    if cmd == Command::GlobalPalette && self.palette.is_some() {
-                        if self.palette.take().is_some_and(|p| p.was_hidden) {
-                            app.hide_window(Window::MAIN);
-                        }
-                        self.epoch += 1;
-                    } else {
-                        self.open_palette();
-                        if let Some(p) = &mut self.palette {
-                            p.was_hidden = hidden;
-                        }
-                    }
+                    app.open_window(palette::window(), palette::options(self.logo.clone()));
+                }
+            }
+            Command::Sleep => {
+                if self.desktop.time.sleep {
+                    self.lock();
                 }
             }
             Command::Lock => self.lock(),
@@ -195,7 +231,7 @@ impl Cwarden {
     }
 }
 impl Desktop {
-    pub fn preferences(&mut self, ui: &mut Ui<'_>) {
+    pub fn preferences(&mut self, ui: &mut Ui<'_>, clip: &mut Clip) {
         let mut en = lang::english();
         let before = self.close_to_tray;
         ui.row().items_center().gap(8).w_fill().children(|ui| {
@@ -212,6 +248,32 @@ impl Desktop {
             .text_sm()
             .muted()
             .w_fill();
+        ui.separator();
+        let old = self.time;
+        ui.row().items_center().w_fill().gap(8).children(|ui| {
+            ui.text(tr("閒置鎖定")).text_sm();
+            ui.spacer();
+            let choices =
+                [1, 2, 5, 10, 15, 30, 60].map(|n| (n, lang::localized!("{} 分鐘", "{} min", n)));
+            ui.select(&mut self.time.minutes, &choices)
+                .w(118)
+                .aria_label(tr("閒置鎖定"));
+            ui.text(tr("清除剪貼簿")).text_sm();
+            let delays = [10, 15, 30, 60, 90].map(|n| (n, lang::localized!("{} 秒", "{} sec", n)));
+            ui.select(&mut self.time.seconds, &delays)
+                .w(118)
+                .aria_label(tr("清除剪貼簿"));
+        });
+        ui.checkbox(&mut self.time.sleep, tr("電腦進入睡眠時鎖定所有保險庫"))
+            .disabled(self.tray.is_none());
+        if self.time != old {
+            if let Err(e) = self.persist() {
+                self.time = old;
+                ui.toast(e.to_string());
+            } else {
+                clip.seconds = self.time.seconds;
+            }
+        }
         ui.separator();
         self.keys.settings(ui, self.tray.as_ref());
         if en != lang::english() || before != self.close_to_tray {

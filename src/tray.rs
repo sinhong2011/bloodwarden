@@ -161,6 +161,10 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
             0
         }
+        WM_POWERBROADCAST if w == PBT_APMSUSPEND as usize => {
+            dispatch(Command::Sleep);
+            1
+        }
         WM_DESTROY => {
             BINDINGS.with_borrow(|b| {
                 for (id, _) in b.iter().flatten() {

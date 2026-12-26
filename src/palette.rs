@@ -1,9 +1,24 @@
 use super::*;
 use crate::lang::tr;
 use cpui::{IconName as I, Key};
+pub fn window() -> cpui::Window {
+    cpui::Window::named("command-palette")
+}
+pub fn options(logo: Bitmap) -> Options {
+    Options::new(tr("命令面板"))
+        .size(614, 382)
+        .centered()
+        .resizable(false)
+        .decorations(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(true)
+        .icon(logo)
+}
 #[derive(Default)]
 pub struct Palette {
-    pub was_hidden: bool,
+    pub floating: bool,
+    focused: bool,
     shortcuts: bool,
     query: String,
     selected: usize,
@@ -12,6 +27,7 @@ pub struct Palette {
 enum Target {
     Page(Page),
     Item(usize, Uuid),
+    Copy(usize, Uuid, &'static str),
     Resume,
     Shortcuts,
     Generate,
@@ -31,6 +47,40 @@ struct Row {
     score: u32,
 }
 impl Cwarden {
+    pub fn floating(&self) -> bool {
+        self.palette.as_ref().is_some_and(|p| p.floating)
+    }
+    pub fn floating_ui(&mut self, ui: &mut Ui<'_>) {
+        if let Some(panel) = &mut self.palette
+            && panel.floating
+        {
+            if ui.window_focused() {
+                panel.focused = true;
+                let input = ui.input();
+                if input.pressed
+                    || !input.text.is_empty()
+                    || !input.shortcuts.is_empty()
+                    || !input.keys.is_empty()
+                {
+                    self.last = Instant::now();
+                }
+            } else if panel.focused {
+                self.palette = None;
+                ui.close_window();
+                return;
+            }
+            if ui.shortcut_pressed(Shortcut::command('l')) {
+                self.lock();
+            } else if ui.shortcut_pressed(Shortcut::command('k')) {
+                self.palette = None;
+            } else {
+                ui.key(self.epoch, |ui| self.command_menu(ui));
+            }
+        }
+        if !self.floating() {
+            ui.close_window();
+        }
+    }
     pub fn open_palette(&mut self) {
         if self.idle() {
             self.tab_list = false;
@@ -75,6 +125,18 @@ impl Cwarden {
             add("附件", "", I::Paperclip, Target::Page(Page::Files));
             add("設定", "", I::Gear, Target::Page(Page::Integrations));
             add("鎖定所有保險庫", "Ctrl+L", I::Lock, Target::Lock);
+        }
+        if !editing && self.connection.is_none() {
+            add(
+                if self.locked {
+                    "解鎖保險庫"
+                } else {
+                    "開啟保險庫"
+                },
+                "",
+                I::Lock,
+                Target::Resume,
+            );
         }
         if !editing && (self.connection.is_some() || self.locked) {
             add("開啟另一個保險庫", "Ctrl+T", I::Plus, Target::Tab);
@@ -131,20 +193,38 @@ impl Cwarden {
         rows.sort_by_key(|r| std::cmp::Reverse(r.score));
         rows
     }
+    fn palette_item(&self, index: usize, id: Uuid) -> Option<&Item> {
+        let c = if index == self.index {
+            self.connection.as_ref()?
+        } else {
+            let tab = self.tabs.get(index - usize::from(index > self.index))?;
+            if tab.locked
+                || tab
+                    .last
+                    .is_some_and(|t| t.elapsed() >= self.desktop.time.idle())
+            {
+                return None;
+            }
+            tab.connection.as_ref()?
+        };
+        c.vault.get(id).filter(|item| Page::All.accepts(item))
+    }
     pub fn command_menu(&mut self, ui: &mut Ui<'_>) {
         let mut state = self.palette.take().unwrap();
         if ui.key_pressed(Key::Escape) {
-            if state.was_hidden {
-                ui.hide_window();
-            }
             self.epoch += 1;
             return;
         }
         if state.shortcuts {
             let mut done = false;
+            if state.floating && (ui.window_size().1 - 536.).abs() > 1. {
+                ui.set_window_size(615, 536);
+            }
             let surface = ui.theme().surface;
             ui.column().fill().items_center().children(|ui| {
-                ui.row().h(55);
+                if !state.floating {
+                    ui.row().h(55);
+                }
                 ui.column()
                     .w(615)
                     .gap(10)
@@ -183,7 +263,9 @@ impl Cwarden {
         let mut chosen = None;
         let t = ui.theme();
         ui.column().fill().items_center().children(|ui| {
-            ui.row().h(68);
+            if !state.floating {
+                ui.row().h(68);
+            }
             ui.column()
                 .w(614)
                 .bg(t.surface)
@@ -192,6 +274,30 @@ impl Cwarden {
                 .gap(3)
                 .p(10)
                 .children(|ui| {
+                    let actions = [
+                        (
+                            "username",
+                            Shortcut::command(Key::Enter),
+                            "複製帳號",
+                            "Ctrl+Enter",
+                        ),
+                        (
+                            "password",
+                            Shortcut::new(Key::Enter).alt(),
+                            "複製密碼",
+                            "Alt+Enter",
+                        ),
+                        (
+                            "totp",
+                            Shortcut::command(Key::Enter).shift(),
+                            "複製驗證碼",
+                            "Ctrl+Shift+Enter",
+                        ),
+                    ];
+                    let copy = actions
+                        .iter()
+                        .find(|(_, shortcut, _, _)| ui.shortcut_pressed(*shortcut))
+                        .map(|a| a.0);
                     let enter = ui.take_key(Key::Enter);
                     let down = ui.take_key(Key::Down);
                     let up = ui.take_key(Key::Up);
@@ -218,6 +324,12 @@ impl Cwarden {
                         state.selected = 0;
                     }
                     let rows = self.options(state.query.trim());
+                    if state.floating {
+                        let height = (94 + 37 * rows.len().clamp(1, 8)) as f32;
+                        if (ui.window_size().1 - height).abs() > 1. {
+                            ui.set_window_size(614, height);
+                        }
+                    }
                     if down {
                         state.selected += 1;
                     }
@@ -231,7 +343,7 @@ impl Cwarden {
                         state.selected = state.selected.saturating_sub(1);
                     }
                     state.selected = state.selected.min(rows.len().saturating_sub(1));
-                    if enter {
+                    if enter && copy.is_none() {
                         chosen = rows.get(state.selected).map(|r| r.target.clone());
                     }
                     if rows.is_empty() {
@@ -270,23 +382,49 @@ impl Cwarden {
                         }
                     }
                     ui.separator();
-                    ui.row().items_center().px(7).w_fill().children(|ui| {
-                        ui.text(tr("↑↓ 選擇     Enter 執行     Esc 關閉"))
-                            .muted()
-                            .text_sm();
-                        ui.spacer();
-                        ui.text(format!(
-                            "{} / {}",
-                            if rows.is_empty() {
-                                0
+                    ui.row()
+                        .items_center()
+                        .px(7)
+                        .h(26)
+                        .gap(6)
+                        .w_fill()
+                        .children(|ui| {
+                            if let Some(Target::Item(index, id)) =
+                                rows.get(state.selected).map(|r| &r.target)
+                                && let Some(item) = self.palette_item(*index, *id)
+                            {
+                                ui.text(tr("Enter 開啟")).text_sm().muted();
+                                for (field, _, label, hint) in actions {
+                                    if !item.get(field).is_empty()
+                                        && (ui
+                                            .button(tr(label))
+                                            .small()
+                                            .ghost()
+                                            .tooltip(hint)
+                                            .clicked()
+                                            || copy == Some(field))
+                                    {
+                                        chosen = Some(Target::Copy(*index, *id, field));
+                                    }
+                                }
                             } else {
-                                state.selected + 1
-                            },
-                            rows.len()
-                        ))
-                        .text_sm()
-                        .muted();
-                    });
+                                ui.text(tr("↑↓ 選擇     Enter 執行     Esc 關閉"))
+                                    .muted()
+                                    .text_sm();
+                            }
+                            ui.spacer();
+                            ui.text(format!(
+                                "{} / {}",
+                                if rows.is_empty() {
+                                    0
+                                } else {
+                                    state.selected + 1
+                                },
+                                rows.len()
+                            ))
+                            .text_sm()
+                            .muted();
+                        });
                 });
         });
         let Some(target) = chosen else {
@@ -294,6 +432,19 @@ impl Cwarden {
             return;
         };
         self.epoch += 1;
+        if state.floating
+            && matches!(
+                target,
+                Target::Page(_)
+                    | Target::Item(..)
+                    | Target::Tab
+                    | Target::Tabs
+                    | Target::Add
+                    | Target::Resume
+            )
+        {
+            ui.open_window(cpui::Window::MAIN, Options::new("Cwarden"));
+        }
         match target {
             Target::Page(page) => {
                 self.browser.page = page;
@@ -303,6 +454,23 @@ impl Cwarden {
             Target::Shortcuts => {
                 state.shortcuts = true;
                 self.palette = Some(state);
+            }
+            Target::Copy(index, id, field) => {
+                if let Some(item) = self.palette_item(index, id) {
+                    let value = if field == "totp" {
+                        tools::otp(item.get(field)).map(|v| v.0)
+                    } else {
+                        Some(item.get(field).to_owned())
+                    };
+                    if let Some(value) = value.filter(|s| !s.is_empty()) {
+                        if !self.clipboard.try_copy(ui, &Zeroizing::new(value)) {
+                            self.palette = Some(state);
+                        }
+                    } else {
+                        ui.toast(tr("無法產生驗證碼")).danger();
+                        self.palette = Some(state);
+                    }
+                }
             }
             Target::Resume => {}
             Target::Generate => {
@@ -328,7 +496,12 @@ impl Cwarden {
             Target::Lock => self.lock(),
             Target::Hide => {
                 self.clipboard.clear(true);
-                ui.hide_window();
+                if state.floating {
+                    self.desktop.hide_next = true;
+                    ui.waker().wake();
+                } else {
+                    ui.hide_window();
+                }
             }
             Target::Language => {
                 lang::set(!lang::english());

@@ -468,6 +468,13 @@ pub fn tr(value: &str) -> &str {
         "此項目包含未加密的 HTTP 網址。請核對網站是否支援 HTTPS。" => {
             "This item includes an HTTP address. Check whether the site supports HTTPS."
         }
+        "解鎖保險庫" => "Unlock vault",
+        "複製帳號" => "Copy username",
+        "Enter 開啟" => "Enter to open",
+        "無法產生驗證碼" => "Could not generate a code",
+        "閒置鎖定" => "Auto-lock",
+        "清除剪貼簿" => "Clear clipboard",
+        "電腦進入睡眠時鎖定所有保險庫" => "Lock all vaults on sleep",
         _ => value,
     }
 }

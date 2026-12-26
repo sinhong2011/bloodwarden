@@ -2,13 +2,14 @@
 
 Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Winc](https://github.com/DEEIX-AI/Winc) 的 Day 和 Night 配色，模糊搜尋移植自 Winc 的快速開啟功能。Bitwarden 工作流程對照 [Triwarden](https://github.com/sinhong2011/triwarden)，本機檔案和金鑰檔流程參考 [Keyguard](https://github.com/AChep/keyguard-app)。這是尚未經過獨立安全審查的開發預覽版，請使用測試帳號或保險庫副本。
 
-[下載 Windows x64 預覽版](https://github.com/sinhong2011/cwarden/releases/latest) · [發行流程](docs/RELEASING.md)
+[下載 Windows x64 預覽版](https://github.com/sinhong2011/cwarden/releases/latest) · [發行流程](docs/RELEASING.md) · [Triwarden 功能對照](docs/PARITY.md)
 
 解壓縮完整的 Windows 套件，執行 `Cwarden.exe`。套件未簽署，可用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇 English 或繁體中文。部分底層錯誤訊息仍為原文。
 
 ## 命令面板、系統匣與 CLI
 
-- 按 Ctrl+K 或點標題列的放大鏡，輸入命令、項目名稱或帳號。用 ↑ ↓ 選取、Enter 開啟、Esc 返回。鎖定時不會列出保險庫內容。
+- 從其他應用程式按 **Ctrl+Alt+Shift+K**，或從系統匣選「命令面板」。獨立面板可搜尋所有已解鎖分頁的項目。使用 ↑ ↓ 選取，Enter 開啟，Esc 關閉。按 Ctrl+Enter 複製帳號、Alt+Enter 複製密碼、Ctrl+Shift+Enter 複製驗證碼。主視窗隱藏時，複製不會叫出主視窗。鎖定時不列出保險庫內容。編輯時保留草稿並限制動作。等候瀏覽器或 Windows Hello 確認時請先完成操作。
+- 視窗內按 Ctrl+K 或點標題列的放大鏡。輸入「全域快捷鍵」或「Global shortcuts」即可自訂，未登入也能使用。亦可在設定頁選擇組合，每一列按「套用」儲存。顯示視窗、鎖定全部與複製新密碼的全域鍵預設停用。程式須保持執行，組合已被其他程式占用時會保留原設定。
 - Ctrl+H 隱藏視窗，按系統匣圖示叫回。右鍵可同步、鎖定或結束。設定可選「關閉視窗時隱藏到系統匣」，預設關閉。隱藏後仍會自動鎖定。要立即鎖定請按 Ctrl+L。
 - 將 cw.exe 和 Cwarden.exe 保留在同一目錄。用 `./cw.exe open` 啟動，或用 `./cw.exe open "D:\Vaults\Example.kdbx"` 在桌面開啟本機檔案。解鎖仍在視窗內完成。其他指令連線到同一路徑的執行個體。
 
@@ -17,13 +18,14 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 | `cw status` | 以 JSON 顯示版本、視窗、系統匣、語言、分頁數和目前解鎖狀態 |
 | `cw show`、`cw hide`、`cw palette` | 顯示、隱藏或開啟命令面板 |
 | `cw sync`、`cw lock` | 要求同步目前保險庫、鎖定所有分頁 |
+| `cw generate` | 離線產生密碼。可指定 `--length 32` 或改用 `--passphrase`、`--username`、`--pin`。輸出會留在終端機畫面和紀錄中。 |
 | `cw help`、`cw version` | 指令說明和版本 |
 
 ## 分頁與視窗
 
 - 使用上方的加號或 Ctrl+T 開啟另一個 KeePass 檔案或線上帳號。點選分頁、按 Ctrl+1–9，或從左上角「所有保險庫」切換。清單會顯示完整路徑，方便區別同名檔案。有多個分頁時 Ctrl+W 會關閉目前分頁，並回到相鄰的保險庫。最後一個分頁會顯示鎖頭，按下鎖頭或 Ctrl+W 會鎖定並保留帳號、檔案路徑和本次的 Hello 解鎖設定。要離開帳號可選「關閉此保險庫並切換來源」。Ctrl+B 收合側欄。
 - 搜尋、分類及選取位置會按分頁保留。離開時會隱藏已顯示的密碼並清理本次複製的剪貼簿內容。編輯或儲存期間請先完成或取消操作。關閉視窗或鎖定會捨棄未儲存的草稿。
-- 未鎖定的分頁會在記憶體保留工作階段，各分頁閒置五分鐘後鎖定。Ctrl+L 鎖定全部。分頁不會在重新啟動後自動還原。瀏覽器只能要求目前分頁填入資料。
+- 未鎖定的分頁會在記憶體保留工作階段，各分頁預設閒置五分鐘後鎖定。Ctrl+L 鎖定全部。分頁不會在重新啟動後自動還原。瀏覽器只能要求目前分頁填入資料。
 - 可拖動頂列空白區域，也可以雙擊切換最大化。Windows 標題顯示來源或檔名與編輯、唯讀或外部變更狀態。鎖定後會隱藏檔名。
 
 ## 使用本機 KeePass
@@ -83,7 +85,7 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 ### Kiri 快速開始
 
 1. 在 Windows 開啟 Kiri。用 PowerShell 進入專案目錄，執行 `./dev.ps1 Status` 檢查既有的 `triwarden-dev` 容器。
-2. 開啟 `dist/0.6.0/Cwarden.exe` 或執行 `./dev.ps1 Run`。登入頁預設選取 Kiri 的 `http://127.0.0.1:18880`。請勿在開發環境輸入正式帳號。
+2. 開啟 `dist/0.7.0/Cwarden.exe` 或執行 `./dev.ps1 Run`。登入頁預設選取 Kiri 的 `http://127.0.0.1:18880`。請勿在開發環境輸入正式帳號。
 3. 使用 Triwarden DevServer 的公開測試資料。電子郵件為 `usagi@chiikawarden.test` 或 `hachiware@chiikawarden.test`，預設測試密碼為 `chiikawa-dev-password`。若環境已修改密碼，請使用該環境的設定。
 4. 登入後按 Ctrl+F 搜尋 `ghb`。選擇 GitHub 可複製密碼或動態驗證碼。按 Ctrl+N 可建立項目，Ctrl+S 可儲存，Esc 可取消。Ctrl+R 重新同步，Ctrl+L 鎖定。
 
@@ -93,14 +95,14 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 
 - 密碼登入支援 PBKDF2、Argon2id、驗證器代碼與新裝置郵件代碼欄位。支援自架網址和 Bitwarden US、EU 端點。遠端必須使用 HTTPS。
 - 個人項目支援登入資料、安全筆記、付款卡、身分資料、SSH 金鑰、銀行帳戶、駕照及護照。可新增、修改、加入最愛、封存、移至垃圾桶和還原。可新增資料夾及隱藏或明文自訂欄位。既有自訂欄位可檢視與複製。
-- 可搜尋標題、帳號、主要網址、組織名稱，搭配 `type:login`、`type:note`、`type:card`、`type:identity`、`type:ssh`、`type:bank`、`type:license`、`type:passport`、`has:otp`、`is:favorite` 或 `#資料夾`。搜尋不比對密碼。
-- 密碼健檢標示少於 12 字元與重複使用的密碼，沒有外部洩漏查詢。更改登入密碼時保留最近五筆加密歷程。驗證碼支援標準 TOTP URI 或 Base32 金鑰。密碼產生器可選擇字元種類和 8 到 64 位長度。
+- 可搜尋標題、帳號、主要網址、組織名稱，搭配 `type:login`、`type:note`、`type:card`、`type:identity`、`type:ssh`、`type:bank`、`type:license`、`type:passport`、`has:otp`、`is:favorite` 或 `#資料夾`。多個關鍵詞可分開匹配，例如 `git alex`。可用 `folder:"Home Office"`、`vault:personal`、`in:組織名`、`is:weak`、`is:reused`、`is:http` 或 `has:issue`。搜尋不比對密碼。
+- 密碼健檢標示少於 12 字元與重複使用的密碼，另提示 HTTP 網址，沒有外部洩漏查詢。更改登入密碼時保留最近五筆加密歷程。驗證碼支援標準 TOTP URI 或 Base32 金鑰。密碼產生器可選擇字元種類和 8 到 128 位長度。亦可選 EFF 密碼片語、PIN、隨機使用者名稱、加號別名或自訂網域的信箱名稱。在產生器內複製後最多保留最近十筆，鎖定分頁時清除。
 - 登入時可勾選儲存個人保險庫的加密副本。之後選取相同伺服器並輸入同一電子郵件，按「以主密碼離線開啟」即可唯讀查閱。離線無法檢查帳號撤銷狀態或同步新資料。未勾選時不會更新既有副本。可用離線按鈕旁的垃圾桶移除副本。
 
 ## 儲存與限制
 
 - 使用 bitwarden-crypto 處理金鑰與欄位加解密。登入權杖只留在記憶體。裝置 ID 及選擇性離線副本放在 `%LOCALAPPDATA%\Cwarden`。副本包含 KDF 參數、受主密碼保護的使用者金鑰及加密後的個人資料。
-- 程式在閒置 5 分鐘後鎖定。複製按鈕設定 Windows 剪貼簿排除標記，30 秒後或鎖定時嘗試清除同一次複製的內容。第三方剪貼簿管理器仍可能留存副本。
+- 預設閒置 5 分鐘或收到 Windows 睡眠通知時鎖定。可在設定調整閒置時間、睡眠鎖定和剪貼簿倒數。複製按鈕設定 Windows 剪貼簿排除標記，預設 30 秒後或鎖定時嘗試清除同一次複製的內容。第三方剪貼簿管理器仍可能留存副本。
 - 支援既有 V1 與 V2 帳戶金鑰、V2 帳戶簽章驗證和版本化項目。未實作帳戶金鑰升級。共用項目只供線上查閱。要求再次驗證的項目、讀取權限不足的項目及無法解密的內容會略過並顯示數量。未知項目類型不提供編輯。
 - 尚未實作 SSO、伺服器即時推播及 Triwarden 的本機 API 金鑰工具。已在隔離的 Edge 設定檔用本機模擬網站、臨時 KeePass 保險庫、Native Messaging 及實機 Windows Hello 驗證 Passkey 建立與登入。未測正式第三方網站、Bitwarden 雲端及兩步驟登入。執行檔未簽章。
 

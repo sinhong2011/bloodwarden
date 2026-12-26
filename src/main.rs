@@ -331,6 +331,7 @@ impl Cwarden {
     fn lock(&mut self) {
         self.palette = None;
         self.bridge.clear_picker();
+        self.clipboard.clear(true);
         for t in &mut self.tabs {
             t.lock();
         }
@@ -353,7 +354,6 @@ impl Cwarden {
         self.browser = Browser::default();
         self.bridge.request = None;
         self.signing = None;
-        self.clipboard.clear(true);
         self.locked = true;
         self.error.clear();
         self.epoch += 1;
@@ -603,16 +603,23 @@ impl Cwarden {
     }
 }
 impl App for Cwarden {
-    fn close_requested(&mut self, _window: cpui::Window) -> bool {
+    fn close_requested(&mut self, window: cpui::Window) -> bool {
+        if window == palette::window() {
+            self.palette = None;
+            return true;
+        }
         !self.desktop.defer_close()
     }
     fn update(&mut self, app: &mut cpui::AppControl<'_>) {
-        if app.windows().is_empty() {
+        if !app.windows().contains(&cpui::Window::MAIN) {
             app.quit();
             return;
         }
         self.desktop_events(app);
         self.tick(app);
+        if !self.floating() && app.windows().contains(&palette::window()) {
+            app.close_window(palette::window());
+        }
         let accept = self
             .connection
             .as_ref()
@@ -624,7 +631,7 @@ impl App for Cwarden {
             && !self.watch.checking
             && !self.tab_list
             && self.palette.is_none()
-            && self.last.elapsed() < Duration::from_secs(300);
+            && self.last.elapsed() < self.desktop.time.idle();
         if let Err(e) = self.bridge.update(
             app,
             accept,
@@ -637,6 +644,10 @@ impl App for Cwarden {
         }
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.window() == palette::window() {
+            self.floating_ui(ui);
+            return;
+        }
         self.poll(ui);
         self.clipboard.clear(false);
         self.expire_tabs();
@@ -650,7 +661,7 @@ impl App for Cwarden {
             self.lock();
         }
         if self.connection.is_some() {
-            if self.last.elapsed() >= Duration::from_secs(300)
+            if self.last.elapsed() >= self.desktop.time.idle()
                 || ui.shortcut_pressed(Shortcut::command('l'))
             {
                 self.lock();
@@ -685,7 +696,7 @@ impl App for Cwarden {
         ui.column().fill().gap(0).children(|ui| {
             self.titlebar(ui);
             ui.key(self.epoch, |ui| {
-                if self.palette.is_some() {
+                if self.palette.is_some() && !self.floating() {
                     self.command_menu(ui);
                     return;
                 }
@@ -813,6 +824,7 @@ fn main() -> Result<(), cpui::Error> {
     }
     let mut app = Cwarden::new();
     app.desktop.init();
+    app.clipboard.seconds = app.desktop.time.seconds;
     if let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from)
         && path
             .extension()

@@ -1,6 +1,5 @@
 use super::*;
 
-const IDLE: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
@@ -202,7 +201,10 @@ impl Cwarden {
         }
     }
     fn restore(&mut self, mut tab: Tab) {
-        if tab.last.is_some_and(|t| t.elapsed() >= IDLE) {
+        if tab
+            .last
+            .is_some_and(|t| t.elapsed() >= self.desktop.time.idle())
+        {
             tab.lock();
         }
         self.server = tab.server;
@@ -269,7 +271,10 @@ impl Cwarden {
     }
     pub fn expire_tabs(&mut self) {
         for t in &mut self.tabs {
-            if t.connection.is_some() && t.last.is_some_and(|v| v.elapsed() >= IDLE) {
+            if t.connection.is_some()
+                && t.last
+                    .is_some_and(|v| v.elapsed() >= self.desktop.time.idle())
+            {
                 t.lock();
             } else if let Some(c) = &t.connection
                 && let Backend::Local(store) = c.session.as_ref()

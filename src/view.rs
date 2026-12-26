@@ -395,11 +395,16 @@ impl Cwarden {
                                 self.error.clear();
                                 self.save_cache = false;
                             }
-                            ui.text(crate::lang::tr("閒置 5 分鐘後鎖定  ·  剪貼簿保留 30 秒"))
-                                .muted()
-                                .text_sm()
-                                .w_fill()
-                                .text_align(Align::Center);
+                            ui.text(crate::lang::localized!(
+                                "閒置 {} 分鐘後鎖定  ·  剪貼簿保留 {} 秒",
+                                "Lock after {} min  ·  Clear clipboard after {}s",
+                                self.desktop.time.minutes,
+                                self.desktop.time.seconds
+                            ))
+                            .muted()
+                            .text_sm()
+                            .w_fill()
+                            .text_align(Align::Center);
                         });
                     });
             });
@@ -532,7 +537,7 @@ impl Cwarden {
                     } else if b.page==Page::Integrations {
                         ui.scroll().fill().gap(18).p(12).children(|ui|{
                             ui.title(crate::lang::tr("解鎖與瀏覽器"));
-                            ui.card().w_fill().p(20).gap(8).children(|ui|{self.desktop.preferences(ui);});
+                            ui.card().w_fill().p(20).gap(8).children(|ui|{self.desktop.preferences(ui,&mut self.clipboard);});
                             ui.card().w_fill().p(20).gap(12).children(|ui|{
                                 ui.heading("Windows Hello");
                                 ui.text(crate::lang::tr("啟用後，鎖定時可用 Windows 的臉部、指紋或 PIN 驗證，重新開啟保險庫。關閉程式或登入過期後，請重新輸入主密碼。")).w_fill().muted();
@@ -566,7 +571,7 @@ impl Cwarden {
                                 small(ui,crate::lang::tr("每 30 秒檢查一次。編輯期間與鎖定後暫停。"));
                                 if let Some(e)=&self.connection.as_ref().unwrap().sync.error{ui.text(e).text_color(t.warning).w_fill();}
                                 ui.text(self.connection.as_ref().unwrap().session.label());
-                                small(ui,crate::lang::tr("閒置 5 分鐘自動鎖定，或按 Ctrl+L 立即鎖定。"));
+                                small(ui,crate::lang::tr("鎖定全部  Ctrl+L"));
                             });
                         });
                     } else if b.page == Page::Generator {
