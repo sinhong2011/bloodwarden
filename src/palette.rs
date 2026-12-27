@@ -54,6 +54,7 @@ pub struct Palette {
 #[derive(Clone)]
 enum Target {
     Page(Page),
+    Audit(health::Filter),
     Item(usize, Uuid),
     Fill(usize, Uuid, Part),
     Copy(usize, Uuid, &'static str),
@@ -211,7 +212,22 @@ impl Cwarden {
             add("我的最愛", "", I::Star, Target::Page(Page::Favorites));
             add("通行金鑰", "", I::Key, Target::Page(Page::Passkeys));
             add("動態驗證碼", "", I::Timer, Target::Page(Page::Codes));
-            add("密碼健檢", "", I::ShieldCheck, Target::Page(Page::Audit));
+            add(
+                "密碼健檢",
+                "",
+                I::ShieldCheck,
+                Target::Audit(health::Filter::All),
+            );
+            if !q.is_empty() && !panel.fill_only {
+                for filter in health::Filter::CATEGORIES.into_iter().skip(1) {
+                    add(
+                        filter.title(),
+                        tr("密碼健檢"),
+                        I::ShieldCheck,
+                        Target::Audit(filter),
+                    );
+                }
+            }
             add("附件", "", I::Paperclip, Target::Page(Page::Files));
             add("設定", "", I::Gear, Target::Page(Page::Integrations));
             add("鎖定所有保險庫", "Ctrl+L", I::Lock, Target::Lock);
@@ -593,6 +609,7 @@ impl Cwarden {
             && matches!(
                 target,
                 Target::Page(_)
+                    | Target::Audit(_)
                     | Target::Item(..)
                     | Target::Tab
                     | Target::Tabs
@@ -603,6 +620,7 @@ impl Cwarden {
             ui.open_window(cpui::Window::MAIN, Options::new("Cwarden"));
         }
         match target {
+            Target::Audit(filter) => self.browser.show_audit(filter, None),
             Target::Page(page) => {
                 self.browser.page = page;
                 self.browser.search.clear();
@@ -655,6 +673,7 @@ impl Cwarden {
                 self.browser.page = Page::All;
                 self.browser.search.clear();
                 self.browser.select(Some(id));
+                self.browser.reveal_selection = true;
             }
             Target::Sync => self.change(Change::Sync),
             Target::Add => self.browser.new_item(),

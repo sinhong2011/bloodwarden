@@ -82,6 +82,7 @@ pub enum Change {
     Sync,
     Save(Box<Item>),
     Move(Uuid, Action),
+    Clean(Uuid, Vec<Uuid>),
     Folder(String),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -356,6 +357,7 @@ impl Session {
         ensure!(!self.offline, "離線副本僅供查閱");
         let base = format!("{}/ciphers", self.api);
         let mut selected = None;
+        let mut imported = None;
         match change {
             Change::Sync => return self.sync().map(|v| (v, None)),
             Change::Folder(name) => {
@@ -369,6 +371,17 @@ impl Session {
             }
             Change::RefreshDraft(..) => bail!("保留草稿僅支援 KeePass"),
             Change::Files(id, op) => return self.files(vault, id, op),
+            Change::Clean(keep, remove) => {
+                let (current, _) = self.snapshot()?;
+                crate::review::validate(vault, &current, keep, &remove)?;
+                for id in remove {
+                    self.request(self.client.put(format!("{base}/{id}/delete")).body(""))
+                        .context(crate::lang::tr(
+                            "清理中斷，部分項目可能已移至垃圾桶。請立即重新同步。",
+                        ))?;
+                }
+                selected = Some(keep);
+            }
             Change::Move(id, action) => {
                 let item = vault.get(id).context("找不到項目")?;
                 ensure!(item.can_move(), "此項目僅供檢視");
@@ -379,6 +392,10 @@ impl Session {
                 )?;
             }
             Change::Save(item) => {
+                if let Some(m) = &item.merge {
+                    let (fresh, _) = self.snapshot()?;
+                    crate::review::validate(vault, &fresh, item.id, &[m.source])?;
+                }
                 let old = vault.get(item.id);
                 let body = item.encode(old, &self.key, &vault.owner)?;
                 let req = if old.is_some() {
@@ -387,12 +404,35 @@ impl Session {
                     self.client.post(base)
                 };
                 let response = json_response(self.request(req.json(&body))?)?;
+                if let Some(m) = &item.merge
+                    && !m.files.is_empty()
+                {
+                    let current = self.sync()?;
+                    ensure!(
+                        current
+                            .get(m.source)
+                            .is_some_and(|s| s.editable()
+                                && s.file_ids == vault.get(m.source).unwrap().file_ids)
+                            && current.get(item.id).is_some_and(|i| i.editable()),
+                        "附件已變更，請重新同步"
+                    );
+                    self.transfer(&current, item.id, m)
+                        .context("部分變更可能已儲存，請同步並檢查附件")?;
+                }
                 selected = response["id"].as_str().and_then(|s| s.parse().ok());
+                if let Some(m) = item.merge {
+                    imported = Some((item.id, m))
+                }
             }
         }
         let updated = self
             .sync()
             .context("已送出變更，但同步失敗，請先重新同步確認結果")?;
+        if let Some((id, m)) = imported {
+            let dest = updated.get(id).context("找不到合併項目，請重新同步")?;
+            m.verify(dest)?;
+            selected = Some(id);
+        }
         Ok((updated, selected))
     }
 }
@@ -487,6 +527,73 @@ pub(crate) mod kiri_tests {
             );
         }
         Ok(())
+    }
+    #[test]
+    #[ignore = "uses only synthetic records on the local Kiri server"]
+    fn kiri_merge_roundtrip() -> Result<()> {
+        let (session, v) = connect(account("usagi"))?;
+        let mut ids = vec![];
+        let result = crate::review::exercise(v, &mut ids, |v, ch| session.apply(v, ch));
+        for id in ids {
+            session.request(
+                session
+                    .client
+                    .delete(format!("{}/ciphers/{id}", session.api)),
+            )?;
+        }
+        result.map(|_| ())
+    }
+    #[test]
+    #[ignore = "uses only synthetic records on the local Kiri server"]
+    fn kiri_duplicate_cleanup() -> Result<()> {
+        let (session, mut v) = connect(account("usagi"))?;
+        let marker = Uuid::new_v4().to_string();
+        let mut ids = vec![];
+        let mut run = || -> Result<()> {
+            for n in 0..2 {
+                let mut i = Item::new();
+                i.name = format!("{marker}-{n}");
+                i.data.insert("uri", "https://duplicate.example".into());
+                i.data.insert("username", marker.clone());
+                i.data.insert("password", format!("test item {n}"));
+                let (next, id) = session.apply(&v, Change::Save(Box::new(i)))?;
+                let id = id.context("missing id")?;
+                ensure!(
+                    next.get(id).is_some_and(|i| i.get("username") == marker),
+                    "unexpected test id"
+                );
+                ids.push(id);
+                v = next;
+            }
+            let mut changed = v.get(ids[1]).unwrap().clone();
+            changed.notes = "concurrent change".into();
+            let (current, _) = session.apply(&v, Change::Save(Box::new(changed)))?;
+            ensure!(
+                session
+                    .apply(&v, Change::Clean(ids[0], vec![ids[1]]))
+                    .is_err(),
+                "stale cleanup"
+            );
+            let (next, selected) = session.apply(&current, Change::Clean(ids[0], vec![ids[1]]))?;
+            ensure!(
+                selected == Some(ids[0])
+                    && !next.get(ids[0]).unwrap().deleted
+                    && next.get(ids[1]).unwrap().deleted,
+                "wrong target"
+            );
+            let (restored, _) = session.apply(&next, Change::Move(ids[1], Action::Restore))?;
+            ensure!(!restored.get(ids[1]).unwrap().deleted, "restore failed");
+            Ok(())
+        };
+        let result = run();
+        for id in ids {
+            session.request(
+                session
+                    .client
+                    .delete(format!("{}/ciphers/{id}", session.api)),
+            )?;
+        }
+        result
     }
     #[test]
     #[ignore = "creates and removes a unique test item in Kiri"]

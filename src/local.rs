@@ -137,7 +137,7 @@ impl Store {
                 let old = vault.get(id).context("找不到原始項目")?;
                 let current = latest.get(id).context("原始項目已被移除，已保留草稿")?;
                 let mut compare = current.clone();
-                compare.reused = old.reused;
+                compare.groups = old.groups;
                 ensure!(
                     old == &compare,
                     "這筆項目也被其他程式修改，無法合併。草稿仍在，請先保留需要的內容。"
@@ -167,8 +167,28 @@ impl Store {
             self.form.write && matches!(db.config.version, DatabaseVersion::KDB4(0 | 1)),
             "此 KeePass 檔案為唯讀"
         );
+        if let Change::Clean(keep, ref remove) = change {
+            crate::review::validate(vault, &project(&db), keep, remove)?;
+        }
+        if let Change::Save(i) = &change
+            && let Some(m) = &i.merge
+        {
+            crate::review::validate(vault, &project(&db), i.id, &[m.source])?;
+        }
         db.upgrade().context("此版本僅支援讀取")?;
+        let check = if let Change::Save(i) = &change {
+            i.merge.clone()
+        } else {
+            None
+        };
         let id = modify(&mut db, change)?;
+        if let Some(m) = check {
+            m.verify(
+                project(&db)
+                    .get(id.context("找不到項目")?)
+                    .context("找不到項目")?,
+            )?;
+        }
         let (bytes, verified) = publish(&self.form.path, &db, &key, Some(&bytes))?;
         *stamp = Sha256::digest(bytes).into();
         Ok((project(&verified), id))
@@ -307,6 +327,12 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
             db.root_mut().add_group().name = name;
             Ok(None)
         }
+        Change::Clean(keep, remove) => {
+            for id in remove {
+                modify(db, Change::Move(id, Action::Trash))?;
+            }
+            Ok(Some(keep))
+        }
         Change::Move(id, action) => {
             let dest = match action {
                 Action::Trash => {
@@ -354,7 +380,46 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
                 i.id.into()
             };
             let moved = db.entry(id).is_some_and(|e| e.parent().id() != dest);
+            let mut copies = Vec::new();
+            let mut kpex = Vec::new();
+            if let Some(m) = &i.merge {
+                let source = db.entry(m.source.into()).context("找不到來源")?;
+                if !m.keys.is_empty() {
+                    ensure!(m.keys.len() == 1 && !i.has_passkey, "已有通行金鑰");
+                    for (name, value) in &source.fields {
+                        if crate::passkey::reserved(name) {
+                            kpex.push((name.clone(), value.clone()));
+                        }
+                    }
+                    ensure!(!kpex.is_empty(), "找不到通行金鑰");
+                }
+                let mut budget = 64 * 1024 * 1024usize;
+                for (name, next) in &m.files {
+                    let file = source.attachment_by_name(name).context("找不到附件")?;
+                    let bytes = file.data.get();
+                    budget = budget
+                        .checked_sub(bytes.len())
+                        .context("附件總大小超過 64 MiB")?;
+                    copies.push((next.clone(), keepass::db::Value::protected(bytes.to_vec())));
+                }
+            }
             let mut entry = db.entry_mut(id).context("找不到項目")?;
+            if let Some(m) = &i.merge
+                && !m.history.is_empty()
+            {
+                let original = entry.fields.clone();
+                let times = entry.times.clone();
+                for (date, pw) in m.history.iter().rev() {
+                    entry.set_protected("Password", pw.as_str());
+                    entry.times.last_modification =
+                        date.parse::<chrono::NaiveDateTime>().ok().or_else(|| {
+                            chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S").ok()
+                        });
+                    let _ = entry.track_changes();
+                }
+                entry.fields = original;
+                entry.times = times;
+            }
             let mut e = entry.track_changes();
             if moved {
                 e.move_to(dest)?;
@@ -385,6 +450,23 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
                     e.set_protected(k, v);
                 } else {
                     e.set_unprotected(k, v);
+                }
+            }
+            for (name, value) in copies {
+                ensure!(
+                    e.as_mut().as_ref().attachment_by_name(&name).is_none(),
+                    "附件已存在"
+                );
+                e.add_attachment(name, value);
+            }
+            if !kpex.is_empty() {
+                ensure!(
+                    !e.fields.keys().any(|k| crate::passkey::reserved(k)),
+                    "已有通行金鑰"
+                );
+                e.fields.extend(kpex);
+                if !e.tags.iter().any(|t| t == "Passkey") {
+                    e.tags.push("Passkey".into());
                 }
             }
             if let Some(edit) = &i.key_edit {
@@ -490,6 +572,7 @@ fn project(db: &Database) -> Vault {
     for e in db.iter_all_entries() {
         let mut i = Item::new();
         i.id = e.id().uuid();
+        i.modified = e.times.last_modification;
         i.attachments = e
             .attachments_named()
             .map(|(name, data)| (name.to_owned(), data.data.get().len()))
@@ -551,6 +634,23 @@ fn project(db: &Database) -> Vault {
             }
         }
         i.custom.sort_by(|a, b| a.0.cmp(&b.0));
+        // A previous version with the same password is evidence that the
+        // password was already in use then. Don't infer age from creation alone.
+        if i.kind == 1 && !i.get("password").is_empty() {
+            let mut since = i.modified;
+            if let Some(history) = &e.history {
+                for prior in history.get_entries() {
+                    if prior.get_password() != Some(i.get("password")) {
+                        break;
+                    }
+                    if let Some(at) = prior.times.last_modification {
+                        since = Some(at)
+                    }
+                }
+            }
+            i.password_since =
+                since.map(|t| t.and_utc().with_timezone(&chrono::Local).date_naive());
+        }
         if let Some(history) = &e.history {
             let mut last = i.get("password").to_owned();
             for prev in history.get_entries() {
@@ -578,6 +678,39 @@ fn project(db: &Database) -> Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn password_age_stops_at_the_last_change() {
+        let mut db = Database::new();
+        let at = |year| {
+            chrono::NaiveDate::from_ymd_opt(year, 6, 12)
+                .unwrap()
+                .and_hms_opt(12, 0, 0)
+                .unwrap()
+        };
+        {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_protected("Password", "original");
+            entry.times.last_modification = Some(at(2018));
+            entry.edit_tracking(|e| e.set_protected("Password", "other"));
+            entry.times.last_modification = Some(at(2020));
+            entry.edit_tracking(|e| e.set_protected("Password", "original"));
+            entry.times.last_modification = Some(at(2021));
+            entry.edit_tracking(|e| e.set_unprotected("Title", "renamed"));
+            entry.times.last_modification = Some(at(2025));
+        }
+        let vault = project(&db);
+        assert_eq!(
+            vault.items[0].password_since,
+            Some(
+                at(2021)
+                    .and_utc()
+                    .with_timezone(&chrono::Local)
+                    .date_naive()
+            )
+        );
+        assert_eq!(vault.items[0].modified, Some(at(2025)));
+    }
     #[test]
     fn native_code_and_groups() -> Result<()> {
         let mut db = Database::new();
@@ -653,6 +786,42 @@ mod tests {
         item.key_edit = Some(crate::passkey::Edit::Remove(0));
         let (v, _) = store.apply(&v, Change::Save(Box::new(item)))?;
         assert!(!v.get(id.unwrap()).unwrap().has_passkey);
+        Ok(())
+    }
+    #[test]
+    fn duplicate_cleanup_preserves_unchecked_and_can_restore() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let form = Form {
+            path: dir.path().join("duplicates.kdbx"),
+            create: true,
+            write: true,
+            ..Default::default()
+        };
+        let (store, mut v) = form.open(Zeroizing::new("test".into()))?;
+        let mut ids = vec![];
+        for n in 0..4 {
+            let mut i = Item::new();
+            i.name = format!("Copy {n}");
+            i.data.insert("uri", "https://example.org".into());
+            i.data.insert("username", "tester".into());
+            i.data.insert("password", format!("test password {n}"));
+            let (next, id) = store.apply(&v, Change::Save(Box::new(i)))?;
+            ids.push(id.unwrap());
+            v = next;
+        }
+        assert!(
+            store
+                .apply(&v, Change::Clean(ids[0], vec![ids[0]]))
+                .is_err()
+        );
+        let (v, selected) = store.apply(&v, Change::Clean(ids[0], vec![ids[1], ids[2]]))?;
+        assert_eq!(selected, Some(ids[0]));
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(v.get(*id).unwrap().deleted, n == 1 || n == 2);
+        }
+        let (v, _) = store.apply(&v, Change::Move(ids[1], Action::Restore))?;
+        assert!(!v.get(ids[1]).unwrap().deleted);
+        assert_eq!(v.get(ids[1]).unwrap().get("password"), "test password 1");
         Ok(())
     }
     #[test]

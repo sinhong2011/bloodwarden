@@ -191,12 +191,7 @@ pub fn tr(value: &str) -> &str {
         "確認" => "Confirm",
         "密碼" => "Password",
         "複製密碼" => "Copy password",
-        "少於 12 個字元，且重複使用" => "Under 12 characters and reused",
         "少於 12 個字元" => "Under 12 characters",
-        "在多個項目中使用" => "Reused across items",
-        "至少 12 個字元，未發現重複使用" => {
-            "At least 12 characters, no reuse detected"
-        }
         "複製驗證碼" => "Copy code",
         "無法產生驗證碼，請檢查金鑰格式" => {
             "Could not generate a code. Check the secret format."
@@ -495,6 +490,86 @@ pub fn tr(value: &str) -> &str {
         "只填帳號" => "Username only",
         "只填密碼" => "Password only",
         "Esc 關閉" => "Esc to close",
+        "合併欄位" => "Merge fields",
+        "使用來源的機密值" => "Replace with source secret",
+        "附加筆記" => "Append notes",
+        "新增欄位，同名時自動編號" => "Add field, numbering conflicts",
+        "儲存合併" => "Save merge",
+        "引導更換密碼" => "Change password",
+        "先在網站更換密碼，成功後再更新這筆登入。" => {
+            "Change the password on the site before updating this login."
+        }
+        "開啟更改頁" => "Open change page",
+        "若網站未提供此頁面，請從網站的帳戶設定更改。" => {
+            "If unavailable, use the site’s account settings."
+        }
+        "複製目前密碼" => "Copy current password",
+        "已在網站成功設定這組新密碼" => "I set this new password on the site",
+        "更新保險庫" => "Update vault",
+        "已洩漏的密碼" => "Exposed passwords",
+        "兩步驟驗證提醒" => "Two-step login available",
+        "檢查密碼洩漏" => "Check for breaches",
+        "開始檢查" => "Start check",
+        "本次比對未找到洩漏紀錄" => "No matches in the last check",
+        "沒有可檢查的密碼" => "No passwords to check",
+        "次數" => "Count",
+        "未檢查" => "Unchecked",
+        "停止" => "Stop",
+        "正在比對密碼…" => "Checking passwords…",
+        "請先執行密碼洩漏檢查" => "Run a password check first",
+        "本次查詢失敗，結果未更新。" => "Check failed. Results unchanged.",
+        "只傳送密碼 SHA-1 雜湊的前五碼，不會傳送完整雜湊、密碼、帳號或網站。服務會看到你的 IP 位址。" => {
+            "Only the first five characters of each SHA-1 hash are sent. Passwords, full hashes, usernames and sites stay here. The service sees your IP address."
+        }
+        "查詢結果只保留在本次解鎖期間。查無紀錄不代表密碼安全。" => {
+            "Results are cleared on lock. A missing match does not guarantee a safe password."
+        }
+        "保留此筆並清理副本" => "Keep this login and review copies",
+        "清理重複登入項目" => "Review duplicate logins",
+        "只將勾選的副本移至垃圾桶，可從垃圾桶還原。附件、驗證碼和其他資料不會合併。" => {
+            "Only checked copies move to Trash. You can restore them later. Attachments, codes and other data will not be merged."
+        }
+        "保留" => "Keep",
+        "密碼不同" => "Different password",
+        "筆記不同" => "Different notes",
+        "其他欄位" => "Additional fields",
+        "密碼相同" => "Same password",
+        "確認移至垃圾桶" => "Move selected to Trash",
+        "已將選取的副本移至垃圾桶" => "Selected copies moved to Trash",
+        "清理中斷，部分項目可能已移至垃圾桶。請立即重新同步。" => {
+            "Cleanup interrupted. Some items may have moved to Trash. Sync before retrying."
+        }
+        "項目已變更，請重新同步後再檢查。" => {
+            "Items changed. Sync and review again."
+        }
+        "設定指南" => "Setup guide",
+        "無法開啟設定指南" => "Could not open guide",
+        "網站支援兩步驟驗證。此筆未存驗證碼或通行金鑰。" => {
+            "Two-step login available. No code or passkey saved here."
+        }
+        "已洩漏" => "Exposed",
+        "過短" => "Short",
+        "重用" => "Reused",
+        "副本" => "Copy",
+        "到期" => "Expiry",
+        "舊密碼" => "Old",
+        "全部健檢結果" => "All findings",
+        "過短的密碼" => "Short passwords",
+        "重複使用的密碼" => "Reused passwords",
+        "HTTP 網站" => "HTTP websites",
+        "重複登入項目" => "Duplicate logins",
+        "超過三年的密碼" => "Passwords over 3 years old",
+        "已到期或即將到期的卡片" => "Expired or expiring cards",
+        "相同網站與帳號" => "Same site and username",
+        "使用相同密碼的項目" => "Same password",
+        "健檢篩選" => "Filter findings",
+        "顯示全部結果" => "Show all",
+        "查看重複項目" => "View duplicates",
+        "查看重用項目" => "View reuse",
+        "這個分類沒有健檢結果" => "No findings in this category",
+        "最近修改" => "Modified",
+        "日期" => "Date",
+        "分組" => "Grouped",
         _ => value,
     }
 }

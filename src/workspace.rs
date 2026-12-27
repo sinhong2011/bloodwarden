@@ -126,7 +126,8 @@ impl Watch {
 }
 impl Browser {
     pub fn editing(&self) -> bool {
-        self.forget.is_some()
+        self.review.is_some()
+            || self.forget.is_some()
             || self.folder.is_some()
             || self.draft.is_some()
             || self.file_prompt.is_some()

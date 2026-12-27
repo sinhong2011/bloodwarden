@@ -115,6 +115,78 @@ impl Session {
         };
         put().context("上傳未確認，請先重新同步檢查附件狀態")
     }
+    fn download(&self, base: &str, fid: &str, meta: &V, key: &Key) -> Result<Zeroizing<Vec<u8>>> {
+        let res = send(
+            self.client
+                .get(format!("{base}/{fid}"))
+                .bearer_auth(self.token.as_str()),
+        )?;
+        let fresh = if matches!(res.status().as_u16(), 404 | 405) {
+            V::Null
+        } else {
+            json_response(res)?
+        };
+        let link = fresh["url"]
+            .as_str()
+            .or(meta["url"].as_str())
+            .context("缺少下載連結")?;
+        let url = location(&self.api, link)?;
+        let mut bytes = vec![];
+        checked(send(self.client.get(url))?)?
+            .take(MAX + 1025)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX + 1024, "附件超過 64 MiB");
+        let file = item_key(meta, key)?;
+        let plain: Vec<u8> = EncString::from_buffer(&bytes)?
+            .decrypt_with_key(file.as_ref().unwrap_or(key))
+            .context("附件驗證失敗")?;
+        let plain = Zeroizing::new(plain);
+        Ok(plain)
+    }
+    pub(super) fn transfer(
+        &self,
+        v: &Vault,
+        target: Uuid,
+        m: &crate::review::Import,
+    ) -> Result<()> {
+        let source = v.get(m.source).context("找不到來源")?;
+        let dest = v.get(target).context("找不到項目")?;
+        let source_key = item_key(&source.raw, &self.key)?;
+        let dest_key = item_key(&dest.raw, &self.key)?;
+        for (name, next) in &m.files {
+            ensure!(
+                safe_name(next) && !dest.attachments.iter().any(|f| f.0 == *next),
+                "附件檔名衝突"
+            );
+            let idx = source
+                .attachments
+                .iter()
+                .position(|f| f.0 == *name)
+                .context("找不到附件")?;
+            let fid = source
+                .file_ids
+                .get(idx)
+                .filter(|id| valid_id(id))
+                .context("附件識別碼無效")?;
+            let meta = source.raw["attachments"]
+                .as_array()
+                .and_then(|a| a.iter().find(|f| f["id"] == *fid))
+                .context("找不到附件資料")?;
+            let mut bytes = self.download(
+                &format!("{}/ciphers/{}/attachment", self.api, m.source),
+                fid,
+                meta,
+                source_key.as_ref().unwrap_or(&self.key),
+            )?;
+            self.upload(
+                &format!("{}/ciphers/{target}/attachment", self.api),
+                dest_key.as_ref().unwrap_or(&self.key),
+                next,
+                std::mem::take(&mut *bytes),
+            )?;
+        }
+        Ok(())
+    }
     pub(super) fn files(
         &self,
         v: &Vault,
@@ -155,31 +227,7 @@ impl Session {
         match op {
             Operation::Export(name, path) => {
                 let (fid, meta) = find(&name)?;
-                let res = send(
-                    self.client
-                        .get(format!("{base}/{fid}"))
-                        .bearer_auth(self.token.as_str()),
-                )?;
-                let fresh = if matches!(res.status().as_u16(), 404 | 405) {
-                    V::Null
-                } else {
-                    json_response(res)?
-                };
-                let link = fresh["url"]
-                    .as_str()
-                    .or(meta["url"].as_str())
-                    .context("缺少下載連結")?;
-                let url = location(&self.api, link)?;
-                let mut bytes = vec![];
-                checked(send(self.client.get(url))?)?
-                    .take(MAX + 1025)
-                    .read_to_end(&mut bytes)?;
-                ensure!(bytes.len() as u64 <= MAX + 1024, "附件超過 64 MiB");
-                let file = item_key(meta, key)?;
-                let plain: Vec<u8> = EncString::from_buffer(&bytes)?
-                    .decrypt_with_key(file.as_ref().unwrap_or(key))
-                    .context("附件驗證失敗")?;
-                let plain = Zeroizing::new(plain);
+                let plain = self.download(&base, fid, meta, key)?;
                 write_new(&path, &plain)?;
             }
             Operation::Remove(name) => {

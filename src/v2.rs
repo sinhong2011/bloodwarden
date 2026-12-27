@@ -135,6 +135,9 @@ impl Blob {
                 sub[name] = serde_json::to_value(v)?;
             }
         }
+        if let Some(v) = d.get("passwordRevisionDate") {
+            sub["passwordRevisionDate"] = serde_json::to_value(v)?;
+        }
         if let Some(v) = d.get("uris") {
             sub["uris"] = serde_json::to_value(v)?;
         }
@@ -233,15 +236,16 @@ pub fn write(body: &mut V, key: &Key, item: &Item, old: Option<&Item>) -> Result
         }
         if name == "password"
             && let Some(old) = old
-            && !old.get(name).is_empty()
         {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-            let rows = list(root, "passwordHistory")?;
-            rows.insert(
-                0,
-                C::serialized(&json!({"lastUsedDate":now,"password":old.get(name)}))?,
-            );
-            rows.truncate(5);
+            if !old.get(name).is_empty() {
+                let rows = list(root, "passwordHistory")?;
+                rows.insert(
+                    0,
+                    C::serialized(&json!({"lastUsedDate":now,"password":old.get(name)}))?,
+                );
+                rows.truncate(5);
+            }
             data.insert("passwordRevisionDate".into(), now.into());
         }
         data.insert(
@@ -252,6 +256,15 @@ pub fn write(body: &mut V, key: &Key, item: &Item, old: Option<&Item>) -> Result
                 optional(val)
             },
         );
+    }
+    if let Some(m) = &item.merge {
+        for c in &m.keys {
+            list(data, "fido2Credentials")?.push(C::serialized(&c.record(None)?)?);
+        }
+        for (date, pw) in &m.history {
+            list(root, "passwordHistory")?
+                .push(C::serialized(&json!({"lastUsedDate":date,"password":pw}))?);
+        }
     }
     for (name, value, hidden) in &item.additions {
         ensure!(!name.trim().is_empty(), "請輸入欄位名稱");
@@ -366,6 +379,21 @@ mod tests {
         let next = decode(edited.encode(Some(&old), &key, &owner)?)?;
         op.create = false;
         op.assertion(origin, &next.passkeys[0])?;
+        let mut source = next.clone();
+        source
+            .history
+            .push(("2023-04-01T00:00:00Z".into(), "old fixture".into()));
+        let mut target = Item::new();
+        target.name = "second login".into();
+        let target = decode(target.encode(None, &key, &owner)?)?;
+        let mut choices = crate::review::differences(&target, &source, false);
+        for (_, checked) in &mut choices {
+            *checked = true;
+        }
+        let merged = crate::review::merged(&target, &source, &choices);
+        let restored = decode(merged.encode(Some(&target), &key, &owner)?)?;
+        assert_eq!(restored.history, source.history);
+        op.assertion(origin, &restored.passkeys[0])?;
         let mut deleted = next.clone();
         deleted.key_edit = Some(crate::passkey::Edit::Remove(0));
         assert!(!decode(deleted.encode(Some(&next), &key, &owner)?)?.has_passkey);
@@ -405,6 +433,27 @@ mod tests {
         assert_eq!(v.items.len(), 8);
         assert!(v.items.iter().all(|i| i.favorite && i.name.ends_with('!')));
         assert_eq!(v.items[0].history[0].1, "test value");
+        assert!(v.items[0].password_since.is_some());
+        // Existing login without a password gains one today. No password
+        // history is available to mask a missing V2 revision date.
+        let mut login = Item::new();
+        login.name = "Empty login".into();
+        let mut body = login.encode(None, &key, &owner)?;
+        let id = Uuid::new_v4();
+        body["id"] = json!(id);
+        body["creationDate"] = json!("2000-01-01");
+        raw["ciphers"] = json!([body]);
+        let v = Vault::decode(&raw, &key, email)?;
+        let old = v.get(id).unwrap();
+        let mut next = old.clone();
+        next.data.insert("password", "first password".into());
+        let mut body = next.encode(Some(old), &key, &owner)?;
+        body["id"] = json!(id);
+        body["creationDate"] = json!("2000-01-01");
+        raw["ciphers"] = json!([body]);
+        let v = Vault::decode(&raw, &key, email)?;
+        assert_eq!(v.items[0].password_since, Some(crate::health::today()));
+        assert!(v.items[0].history.is_empty());
         Ok(())
     }
 }

@@ -86,9 +86,24 @@ impl Credential {
             date: raw["creationDate"].as_str().unwrap_or_default().into(),
         })
     }
-    fn record(&self, key: Option<&Key>) -> Result<V> {
+    pub fn same_id(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+    pub fn append_legacy(&self, login: &mut V, key: &Key) -> Result<()> {
+        let rows = &mut login["fido2Credentials"];
+        if rows.is_null() {
+            *rows = json!([])
+        }
+        rows.as_array_mut()
+            .context("通行金鑰格式無效")?
+            .push(self.record(Some(key))?);
+        Ok(())
+    }
+    pub(crate) fn record(&self, key: Option<&Key>) -> Result<V> {
         let raw = URL.decode(&self.id)?;
-        let guid = Uuid::from_slice(&raw)?.to_string();
+        let guid = Uuid::from_slice(&raw)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| format!("b64.{}", self.id));
         let mut v = json!({"creationDate":self.date});
         let encoded = Zeroizing::new(URL.encode(&*self.der));
         for (field, value) in [
@@ -111,10 +126,10 @@ impl Credential {
         }
         if let Some(k) = key {
             v["counter"] = seal(&self.counter.to_string(), k)?;
-            v["discoverable"] = seal("true", k)?;
+            v["discoverable"] = seal(&self.discoverable.to_string(), k)?;
         } else {
             v["counter"] = json!(self.counter);
-            v["discoverable"] = json!(true);
+            v["discoverable"] = json!(self.discoverable);
         }
         Ok(v)
     }

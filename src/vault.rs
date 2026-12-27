@@ -160,7 +160,10 @@ pub struct Item {
     pub archived: bool,
     pub data: BTreeMap<&'static str, String>,
     pub custom: Vec<(String, String, bool)>,
-    pub reused: bool,
+    pub groups: crate::health::Groups,
+    pub modified: Option<chrono::NaiveDateTime>,
+    pub password_since: Option<chrono::NaiveDate>,
+    pub merge: Option<crate::review::Import>,
     pub history: Vec<(String, String)>,
     pub additions: Vec<(String, String, bool)>,
     pub(crate) raw: V,
@@ -211,12 +214,9 @@ impl Item {
         };
         self.kind == 1 && (http(self.get("uri")) || self.sites.iter().any(|(url, _)| http(url)))
     }
-    pub fn has_issue(&self) -> bool {
-        self.weak() || self.reused || self.insecure_site()
-    }
     pub fn weak(&self) -> bool {
         let p = self.get("password");
-        !p.is_empty() && p.chars().count() < 12
+        self.kind == 1 && !p.is_empty() && p.chars().take(12).count() < 12
     }
     fn decode(raw: &V, key: &Key, org: String) -> Result<Self> {
         ensure!(
@@ -301,9 +301,7 @@ impl Item {
                 entry["lastUsedDate"]
                     .as_str()
                     .unwrap_or_default()
-                    .chars()
-                    .take(10)
-                    .collect(),
+                    .to_owned(),
                 open(&entry["password"], key)?,
             ));
         }
@@ -333,8 +331,26 @@ impl Item {
             data,
             custom,
             history,
+            merge: None,
             additions: vec![],
-            reused: false,
+            groups: Default::default(),
+            modified: raw["revisionDate"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.naive_utc()),
+            password_since: if kind == 1 {
+                use crate::health::remote_date;
+                remote_date(&sub["passwordRevisionDate"])
+                    .or_else(|| {
+                        array(&src["passwordHistory"])
+                            .iter()
+                            .filter_map(|entry| remote_date(&entry["lastUsedDate"]))
+                            .max()
+                    })
+                    .or_else(|| remote_date(&raw["creationDate"]))
+            } else {
+                None
+            },
         })
     }
     pub fn encode(&self, old: Option<&Item>, key: &Key, owner: &Uuid) -> Result<V> {
@@ -393,18 +409,31 @@ impl Item {
         };
         if let Some(old) = old
             && self.kind == 1
-            && !old.get("password").is_empty()
             && old.get("password") != self.get("password")
         {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-            let mut history = array(&body["passwordHistory"]).to_vec();
-            history.insert(
-                0,
-                json!({"lastUsedDate":now,"password":body["login"]["password"]}),
-            );
-            history.truncate(5);
-            body["passwordHistory"] = V::Array(history);
+            if !old.get("password").is_empty() {
+                let mut history = array(&body["passwordHistory"]).to_vec();
+                history.insert(
+                    0,
+                    json!({"lastUsedDate":now,"password":body["login"]["password"]}),
+                );
+                history.truncate(5);
+                body["passwordHistory"] = V::Array(history);
+            }
             body["login"]["passwordRevisionDate"] = json!(now);
+        }
+        if let Some(m) = &self.merge {
+            for c in &m.keys {
+                c.append_legacy(&mut body["login"], key)?;
+            }
+            if !m.history.is_empty() {
+                let mut rows = array(&body["passwordHistory"]).to_vec();
+                for (date, pw) in &m.history {
+                    rows.push(json!({"lastUsedDate":date,"password":seal(pw,key)?}));
+                }
+                body["passwordHistory"] = V::Array(rows);
+            }
         }
         if !self.additions.is_empty() {
             let mut list = array(&body["fields"]).to_vec();
@@ -536,18 +565,8 @@ impl Vault {
     }
     pub fn index(&mut self) {
         self.folders.sort_by(|a, b| a.1.cmp(&b.1));
-        let mut passwords = HashMap::<String, usize>::new();
-        for item in &self.items {
-            if !item.deleted && !item.archived && !item.get("password").is_empty() {
-                *passwords
-                    .entry(item.get("password").to_owned())
-                    .or_default() += 1;
-            }
-        }
-        for i in &mut self.items {
-            i.reused = passwords.get(i.get("password")).is_some_and(|n| *n > 1);
-        }
         self.items.sort_by_cached_key(|x| x.name.to_lowercase());
+        crate::health::index(&mut self.items);
     }
 }
 // The API uses unsigned RSA envelopes for legacy organization keys.

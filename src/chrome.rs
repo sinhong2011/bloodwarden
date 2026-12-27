@@ -206,7 +206,11 @@ impl Cwarden {
                             let l = self.tab_label(i);
                             let active = i == self.index;
                             let bg = if active {
-                                t.surface.mix(t.selection, 0.69)
+                                if t.is_dark() {
+                                    Color::hex(0x243249)
+                                } else {
+                                    Color::hex(0xdbe6f6)
+                                }
                             } else {
                                 t.surface
                             };
@@ -489,9 +493,7 @@ impl Cwarden {
                             .text_sm()
                             .text_color(t.warning);
                     } else if c.vault.local {
-                        ui.text(crate::lang::tr("自動同步"))
-                            .text_color(t.success)
-                            .text_sm();
+                        ui.text(crate::lang::tr("自動同步")).muted().text_sm();
                     } else if !c.session.offline() {
                         let label = if !self.auto_sync {
                             crate::lang::tr("自動同步已暫停").to_string()

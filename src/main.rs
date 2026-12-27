@@ -3,18 +3,21 @@ mod api;
 mod attachments;
 mod autotype;
 mod background;
+mod breach;
 mod bridge;
 mod cache;
 mod chrome;
 mod desktop;
 mod fuzzy;
 mod generate;
+mod health;
 mod hello;
 mod hotkeys;
 mod lang;
 mod local;
 mod palette;
 mod passkey;
+mod review;
 mod tools;
 mod tray;
 mod v2;
@@ -70,7 +73,7 @@ impl Page {
             Self::Passkeys => i.has_passkey,
             Self::Files => !i.attachments.is_empty(),
             Self::Codes => !i.get("totp").is_empty(),
-            Self::Audit => i.has_issue(),
+            Self::Audit => health::Filter::All.matches(i, health::today()),
             Self::Folder(id) => i.folder == *id,
             Self::Shared => !i.personal(),
             Self::Personal => i.personal(),
@@ -81,6 +84,10 @@ impl Page {
 #[derive(Default)]
 struct Browser {
     page: Page,
+    audit: health::Filter,
+    scan: breach::Scan,
+    review: Option<review::Review>,
+    reveal_selection: bool,
     search: String,
     selected: Option<Uuid>,
     reverse: bool,
@@ -96,10 +103,20 @@ struct Browser {
 impl Browser {
     fn select(&mut self, id: Option<Uuid>) {
         self.selected = id;
+        if matches!(self.review, Some(review::Review::Copies(..))) {
+            self.review = None;
+        }
         self.forget = None;
         self.file_prompt = None;
         self.reveal = false;
         self.confirm = None;
+    }
+    fn show_audit(&mut self, filter: health::Filter, selected: Option<Uuid>) {
+        self.page = Page::Audit;
+        self.audit = filter;
+        self.search.clear();
+        self.select(selected);
+        self.reveal_selection = true;
     }
     fn new_item(&mut self) {
         let mut i = Item::new();
@@ -129,7 +146,14 @@ impl Browser {
             .map(|w| w.replace('"', "").to_lowercase())
             .collect::<Vec<_>>();
         let mut list = Vec::new();
-        for item in v.items.iter().filter(|i| self.page.accepts(i)) {
+        let date = health::today();
+        for item in v.items.iter().filter(|i| {
+            if self.page == Page::Audit {
+                self.audit.matches(i, date)
+            } else {
+                self.page.accepts(i)
+            }
+        }) {
             let mut terms = vec![];
             let mut hit = true;
             for word in &words {
@@ -138,9 +162,14 @@ impl Browser {
                     "has:passkey" => item.has_passkey,
                     "has:attachment" => !item.attachments.is_empty(),
                     "has:otp" | "has:code" | "has:2fa" => !item.get("totp").is_empty(),
-                    "has:issue" => item.has_issue(),
+                    "has:issue" => health::Filter::All.matches(item, date),
+                    "is:breached" => health::Filter::Breached.matches(item, date),
+                    "is:2fa" => health::Filter::TwoFactor.matches(item, date),
+                    "is:duplicate" => item.groups.duplicate.is_some(),
+                    "is:old" => item.old_password(date),
+                    "is:expiring" => item.expiring(date),
                     "is:weak" => item.weak(),
-                    "is:reused" => item.reused,
+                    "is:reused" => item.groups.reuse.is_some(),
                     "is:http" => item.insecure_site(),
                     "is:favorite" | "is:fav" | "is:starred" => item.favorite,
                     "type:login" | "type:password" => item.kind == 1,
@@ -209,6 +238,24 @@ impl Browser {
             };
             if let Some(score) = points {
                 list.push((score, item));
+            }
+        }
+        if query.is_empty() && self.page == Page::Audit {
+            use health::Filter;
+            match self.audit {
+                Filter::Breached => list.sort_by_key(|(_, i)| std::cmp::Reverse(i.groups.breaches)),
+                Filter::Expiring => list.sort_by_key(|(_, i)| i.card_expiry()),
+                Filter::Old => list.sort_by_key(|(_, i)| i.password_since),
+                Filter::Duplicate | Filter::SameLogin(_) => list.sort_by_key(|(_, i)| {
+                    (
+                        i.groups.duplicate.map(|g| g.first),
+                        std::cmp::Reverse(i.modified),
+                    )
+                }),
+                Filter::Reused => list.sort_by_key(|(_, i)| {
+                    i.groups.reuse.map(|g| (std::cmp::Reverse(g.size), g.first))
+                }),
+                _ => {}
             }
         }
         if !query.is_empty() {
@@ -444,6 +491,7 @@ impl Cwarden {
         self.watch.probe = None;
         self.watch.keep_draft = matches!(change, Change::RefreshDraft(..));
         self.notice = match &change {
+            Change::Clean(..) => Some(crate::lang::tr("已將選取的副本移至垃圾桶")),
             Change::Files(_, attachments::Operation::Export(..)) => {
                 Some(crate::lang::tr("已匯出未加密的附件"))
             }
@@ -552,7 +600,7 @@ impl Cwarden {
             self.last = Instant::now();
         }
         match result {
-            Ok((c, id)) => {
+            Ok((mut c, id)) => {
                 self.watch.reset();
                 if self.connection.is_some() {
                     ui.toast(if let Some(notice) = self.notice.take() {
@@ -574,6 +622,30 @@ impl Cwarden {
                 {
                     self.browser.page = Page::All;
                 }
+                if let Some(old) = &self.connection
+                    && let Some(new) = Arc::get_mut(&mut c.vault)
+                {
+                    self.browser.scan.refresh(&old.vault, new);
+                }
+                let rotate = matches!(&self.browser.review, Some(review::Review::Rotate(r)) if self.connection.as_ref().and_then(|c|c.vault.get(r.id)).is_some_and(|i|i.groups.reuse.is_some()));
+                let next = if rotate
+                    && let Some(old) = &self.connection
+                    && let Some(group) = id
+                        .and_then(|id| old.vault.get(id))
+                        .and_then(|i| i.groups.reuse)
+                {
+                    old.vault
+                        .items
+                        .iter()
+                        .filter(|i| Some(i.id) != id && i.groups.reuse == Some(group))
+                        .find_map(|i| {
+                            let updated = c.vault.get(i.id)?;
+                            updated.groups.reuse.map(|g| (updated.id, g.id))
+                        })
+                } else {
+                    None
+                };
+                self.browser.review = None;
                 self.connection = Some(c);
                 self.browser.file_prompt = None;
                 if !keep_draft {
@@ -587,6 +659,13 @@ impl Cwarden {
                         self.browser.search.clear();
                     }
                     self.browser.select(Some(id));
+                    self.browser.reveal_selection = true;
+                }
+                if let Some((id, group)) = next {
+                    self.browser
+                        .show_audit(health::Filter::SamePassword(group), Some(id));
+                } else if rotate {
+                    self.browser.show_audit(health::Filter::Reused, None);
                 }
                 self.browser.confirm = None;
                 self.browser.reveal = false;
@@ -660,6 +739,12 @@ impl App for Cwarden {
             return;
         }
         self.poll(ui);
+        if let Some(c) = &mut self.connection
+            && self.pending.is_none()
+            && let Some(v) = Arc::get_mut(&mut c.vault)
+        {
+            self.browser.scan.poll(v, ui);
+        }
         self.clipboard.clear(false);
         self.expire_tabs();
         if self.connection.is_some() || self.clipboard.pending() || !self.tabs.is_empty() {
@@ -772,17 +857,17 @@ fn device_id() -> Uuid {
 fn theme(dark: bool) -> Theme {
     // DEEIX-AI/Winc winc-theme: Night and Day default palettes.
     let mut t = if dark { Theme::dark() } else { Theme::light() }
-        .with_accent(Color::hex(if dark { 0x3D6FC4 } else { 0x2B66D2 }))
-        .with_radius(7)
+        .with_accent(Color::hex(if dark { 0x37567f } else { 0x365b87 }))
+        .with_radius(5)
         .with_font_size(14);
     let colors = if dark {
         [
-            0x15171c, 0x1b1e24, 0x23272e, 0x343941, 0xd4d8df, 0x959ca8, 0x78aef2, 0x2c4468,
-            0xf07f7f, 0xe2ba6a, 0x5fbfa0,
+            0x15171b, 0x1c1f24, 0x26292e, 0x303338, 0xd7dae0, 0x989fab, 0x80b4ef, 0x303338,
+            0xe48a85, 0xd6b37d, 0x85bbab,
         ]
     } else {
         [
-            0xe9ebef, 0xfbfbfc, 0xffffff, 0xd2d5dc, 0x24272e, 0x5c6370, 0x2b66d2, 0xc9dcfa,
+            0xe8e9eb, 0xfafbfc, 0xeff0f2, 0xdadce0, 0x26292d, 0x5f6570, 0x345e93, 0xe1e5eb,
             0xc2373a, 0x9a6200, 0x16805f,
         ]
     };
@@ -961,6 +1046,148 @@ mod tests {
         h.click(Role::Button, "開啟 KeePass");
         wait(&mut h);
         assert_eq!(h.app.connection.as_ref().unwrap().vault.items.len(), 1);
+    }
+    #[test]
+    fn audit_from_palette_and_related_logins() -> anyhow::Result<()> {
+        use health::Filter;
+        let dir = tempfile::tempdir()?;
+        let mut h = screen(true);
+        let form = local::Form {
+            path: dir.path().join("Audit.kdbx"),
+            create: true,
+            write: true,
+            ..Default::default()
+        };
+        let (store, mut vault) = form.open(Zeroizing::new("only test".into()))?;
+        for (name, site) in [
+            ("Contoso", "https://contoso.example"),
+            ("Contoso · Work", "https://www.contoso.example/login"),
+            ("Fabrikam", "https://fabrikam.example"),
+        ] {
+            let mut i = Item::new();
+            i.id = Uuid::new_v4();
+            i.name = name.into();
+            i.modified =
+                chrono::NaiveDate::from_ymd_opt(2024, 4, if name == "Contoso" { 1 } else { 2 })
+                    .unwrap()
+                    .and_hms_opt(12, 0, 0);
+            i.data.insert("uri", site.into());
+            i.data.insert("username", "alex@example.org".into());
+            i.data.insert("password", "example test password".into());
+            vault.items.push(i);
+        }
+        vault.index();
+        h.app.browser.search = "is:duplicate".into();
+        assert_eq!(h.app.browser.matches(&vault).len(), 2);
+        h.app.server = 4;
+        h.app.email = "Audit.kdbx".into();
+        h.app.local = store.form.clone();
+        h.app.connection = Some(Connection {
+            session: Arc::new(Backend::Local(store)),
+            vault: Arc::new(vault),
+            sync: Default::default(),
+        });
+        h.frame();
+        h.shortcut(Shortcut::command('k'));
+        h.frame();
+        h.frame();
+        h.type_text("重複登入項目");
+        h.frame();
+        h.key(cpui::Key::Enter);
+        h.frame();
+        h.frame();
+        assert!(h.app.browser.audit == Filter::Duplicate);
+        assert!(h.app.browser.search.is_empty());
+        h.get(Role::Button, "查看重複項目");
+        snapshot(&h, "health");
+        let selected = h.app.browser.selected;
+        h.click(Role::Button, "查看重複項目");
+        h.frame();
+        assert!(matches!(h.app.browser.audit, Filter::SameLogin(_)));
+        assert_eq!(h.app.browser.selected, selected);
+        h.resize(960, 640);
+        h.frame();
+        snapshot(&h, "health-compact");
+        let src = &mut Arc::get_mut(&mut h.app.connection.as_mut().unwrap().vault)
+            .unwrap()
+            .items[0];
+        src.attachments.push(("backup.txt".into(), 64));
+        src.history
+            .push(("2023-01-01".into(), "test history".into()));
+        if let Some(passkey::Edit::Add(c)) = passkey::fixture()
+            .register("https://login.example.org", true)?
+            .0
+            .key_edit
+        {
+            src.passkeys.push(c);
+            src.has_passkey = true;
+        }
+        h.click(Role::Button, "合併欄位");
+        h.frame();
+        h.get(Role::Button, "儲存合併");
+        h.click(Role::CheckBox, "附件");
+        h.click(Role::CheckBox, "通行金鑰");
+        h.click(Role::CheckBox, "密碼歷程");
+        h.frame();
+        snapshot(&h, "merge");
+        h.click(Role::Button, "取消");
+        h.frame();
+        h.click(Role::Button, "引導更換密碼");
+        h.frame();
+        h.get(Role::Button, "更新保險庫");
+        snapshot(&h, "rotate");
+        h.click(Role::Button, "取消");
+        h.frame();
+        h.click(Role::Button, "保留此筆並清理副本");
+        h.frame();
+        h.click(Role::CheckBox, "Contoso");
+        h.frame();
+        assert!(
+            matches!(&h.app.browser.review,Some(review::Review::Copies(_,choices)) if choices.len()==1 && choices[0].1)
+        );
+        snapshot(&h, "health-review");
+        h.click(Role::Button, "取消");
+        h.frame();
+        h.click(Role::Button, "檢查密碼洩漏");
+        h.frame();
+        h.get(Role::Button, "開始檢查");
+        snapshot(&h, "health-consent");
+        h.key(cpui::Key::Escape);
+        h.frame();
+        assert!(h.app.browser.review.is_none() && h.app.browser.scan.progress().is_none());
+        h.click(Role::Button, "查看重用項目");
+        h.frame();
+        assert!(matches!(h.app.browser.audit, Filter::SamePassword(_)));
+        assert_eq!(
+            h.app
+                .browser
+                .matches(&h.app.connection.as_ref().unwrap().vault)
+                .len(),
+            3
+        );
+        h.click(Role::Button, "顯示全部結果");
+        h.frame();
+        assert!(h.app.browser.audit == Filter::All);
+        let v = Arc::get_mut(&mut h.app.connection.as_mut().unwrap().vault).unwrap();
+        v.items[0].groups.breaches = Some(470);
+        v.items[1].groups.guide = Some("https://docs.github.com/");
+        h.app.browser.show_audit(Filter::TwoFactor, None);
+        h.frame();
+        h.frame();
+        h.get(Role::Button, "設定指南");
+        snapshot(&h, "health-2fa");
+        h.app.browser.show_audit(Filter::Breached, None);
+        h.frame();
+        h.frame();
+        snapshot(&h, "health-exposed");
+        h.app.browser.show_audit(Filter::All, None);
+        h.frame();
+        h.frame();
+        snapshot(&h, "health-all");
+        h.app.lock();
+        assert!(h.app.connection.is_none());
+        assert!(h.app.browser.scan.progress().is_none());
+        Ok(())
     }
     #[test]
     fn browser_save_and_update() -> anyhow::Result<()> {
@@ -1228,6 +1455,53 @@ mod tests {
         h.app.local.create = true;
         h.frame();
         h.get(Role::Button, "建立 KeePass 保險庫");
+    }
+    #[test]
+    fn audit_order_and_date_filters() {
+        use health::Filter;
+        let mut v = Vault::default();
+        for (name, user, password) in [
+            ("A", "one", "first"),
+            ("B", "two", "first"),
+            ("C", "three", "second"),
+            ("D", "one", "second"),
+            ("E", "four", "second"),
+        ] {
+            let mut i = Item::new();
+            i.id = Uuid::new_v4();
+            i.name = name.into();
+            i.data.insert("username", user.into());
+            i.data.insert("password", password.into());
+            i.data.insert("uri", "https://example.org".into());
+            v.items.push(i);
+        }
+        let old = chrono::NaiveDate::from_ymd_opt(2003, 1, 1).unwrap();
+        v.items[3].modified = old.and_hms_opt(0, 0, 0);
+        v.items[3].password_since = Some(old);
+        let mut card = Item::new();
+        card.id = Uuid::new_v4();
+        card.kind = 3;
+        card.data.insert("expMonth", "7".into());
+        card.data.insert("expYear", "2001".into());
+        v.items.push(card);
+        v.index();
+        let mut b = Browser::default();
+        b.show_audit(Filter::Reused, None);
+        let names = |b: &Browser| {
+            b.matches(&v)
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&b), ["C", "D", "E", "A", "B"]);
+        b.show_audit(Filter::Duplicate, None);
+        assert_eq!(names(&b), ["D", "A"]);
+        b.show_audit(Filter::All, None);
+        b.search = "is:old is:reused".into();
+        assert_eq!(names(&b), ["D"]);
+        b.search = "type:card is:expiring".into();
+        assert_eq!(b.matches(&v).len(), 1);
+        assert!(!b.matches(&v)[0].has_risk());
     }
     #[test]
     fn search_and_filter() {

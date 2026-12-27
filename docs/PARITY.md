@@ -1,4 +1,4 @@
-# Cwarden 0.8.0 與 Triwarden 的功能對照
+# Cwarden 0.9.0 與 Triwarden 的功能對照
 
 比對基準為 [Triwarden 83941f4](https://github.com/sinhong2011/triwarden/tree/83941f481300ac3255f3e7d95d5ced5351a3d4f9)。下表以使用者操作分類，列出已找到的差異。尚未逐項完成互通測試。表內 Swift 檔名對應上游 App/Sources、CLI 或 Packages/VaultCore/Sources。
 
@@ -18,7 +18,7 @@
 | 瀏覽器 | Chrome、Edge 欄位清單、浮動面板選帳號、工具列填入、儲存及更新確認 | Firefox 及其他瀏覽器、全庫綁定網站、註冊建議、填入後複製 OTP、分步登入 | BrowserExtension、LoginSaveDecision、BrowserLoginPrefill |
 | Passkey 和 OTP | 擴充套件單次啟用、Windows Hello、ES256、KPEX、TOTP | Windows 系統供應者、條件式 UI、QR 掃描、帳戶無密碼登入 | AutoFill、Passkey、OTPViews、QRScanner |
 | 產生器 | 密碼、EFF 片語、PIN、帳號、加號別名、自有網域、記憶體內最近複製 | SSH 金鑰生成、跨重啟的加密歷程 | GeneratorView、PasswordGenerator、GeneratorHistory |
-| 健檢 | 短密碼、重用、HTTP 網址 | 洩漏查詢、兩步驟網站清單、引導更換及重用清理 | Watchtower、PwnedPasswords |
+| 健檢 | 短密碼、跨帳號重用、HTTP 網址、重複登入、舊密碼、付款卡到期、分類篩選、命令面板與同組項目跳轉、手動 HIBP 前綴查詢、離線兩步驟提醒與設定指南、選取副本移至垃圾桶、逐欄合併、附件與通行金鑰複製、密碼歷程去重、引導更換與重用群組接續處理 | KPEX 單一金鑰限制、線上更新網站清單 | Watchtower、PwnedPasswords |
 | 帳戶安全 | 登入、鎖定、Hello | 指紋片語、裝置、變更 KDF 或主密碼、管理兩步驟、復原碼、緊急聯絡人 | AccountSecurityView、EmergencyAccessView |
 | 隱私 | 剪貼簿倒數、閒置及睡眠鎖定、隱藏視窗 | 螢幕分享保護、依帳號套用策略、無障礙與螢幕閱讀器完整驗證 | CaptureShield、AssistiveTech、Preferences |
 | Send | 尚無 | 文字、檔案和項目分享、連結管理 | SendView、SendCrypto |

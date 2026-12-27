@@ -69,7 +69,9 @@ impl Connection {
                     state.failures = 0;
                     state.revision = rev;
                     if let Some(snapshot) = update {
-                        self.vault = Arc::new(s.accept(snapshot));
+                        let mut updated = s.accept(snapshot);
+                        browser.scan.refresh(&self.vault, &mut updated);
+                        self.vault = Arc::new(updated);
                         state.full = now;
                         if matches!(&browser.page,Page::Folder(id) if !self.vault.folders.iter().any(|f|&f.0==id))
                         {
