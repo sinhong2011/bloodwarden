@@ -282,40 +282,6 @@ pub(crate) fn open_guide(url: &reqwest::Url) -> bool {
     };
     result as isize > 32
 }
-pub fn findings(ui: &mut Ui<'_>, i: &Item) {
-    let t = ui.theme();
-    if let Some(n) = i.groups.breaches
-        && n > 0
-    {
-        ui.text(localized!(
-            "Have I Been Pwned 收錄這組密碼 {n} 次。請在網站更換密碼。",
-            "This password appears {n} times in Have I Been Pwned. Change it on the site."
-        ))
-        .text_color(t.danger)
-        .text_sm()
-        .w_fill();
-    }
-    if let Some(guide) = i.groups.guide
-        && let Ok(url) = reqwest::Url::parse(guide)
-    {
-        ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.text(tr("網站支援兩步驟驗證。此筆未存驗證碼或通行金鑰。"))
-                .text_sm()
-                .muted()
-                .w_fill();
-            if ui
-                .button(tr("設定指南"))
-                .small()
-                .ghost()
-                .tooltip(guide)
-                .clicked()
-                && !open_guide(&url)
-            {
-                ui.toast(tr("無法開啟設定指南"));
-            }
-        });
-    }
-}
 
 #[derive(Clone, Copy)]
 pub enum Field {

@@ -288,9 +288,6 @@ impl Cwarden {
                         {
                             self.toggle_palette(ui);
                         }
-                        if workspace {
-                            self.notifications_bell(ui);
-                        }
                         if self.desktop.tray.is_some()
                             && tool(
                                 ui,
@@ -345,6 +342,24 @@ impl Cwarden {
             self.change(change);
         }
     }
+    fn notice_count(&self) -> usize {
+        let Some(c) = &self.connection else {
+            return 0;
+        };
+        let offline = c.session.offline();
+        let v = &c.vault;
+        let mut n = 0;
+        if v.skipped > 0 && !self.browser.dismissed_notices.contains("skipped") {
+            n += 1;
+        }
+        if v.cache_error && !self.browser.dismissed_notices.contains("cache_error") {
+            n += 1;
+        }
+        if offline && !v.local && !self.browser.dismissed_notices.contains("offline") {
+            n += 1;
+        }
+        n
+    }
     fn notifications_bell(&mut self, ui: &mut Ui<'_>) {
         let Some(c) = &self.connection else {
             return;
@@ -387,30 +402,28 @@ impl Cwarden {
         }
 
         let count = notices.len();
-        let mut bell_theme = t.with_radius(16);
-        bell_theme.control_height = 30.0;
-        let trigger = ui.with_theme(bell_theme, |ui| {
-            if count > 0 {
-                ui.button(count.to_string())
-                    .icon(I::Bell)
-                    .small()
-                    .ghost()
-                    .aria_label(tr("通知"))
-                    .tooltip(tr("通知"))
-                    .response()
-            } else {
-                ui.button(tr("通知"))
-                    .icon(I::Bell)
-                    .ghost()
-                    .icon_only()
-                    .tooltip(tr("通知"))
-                    .response()
-            }
-        });
+        let trigger = if count > 0 {
+            ui.button(count.to_string())
+                .icon(I::Bell)
+                .small()
+                .ghost()
+                .aria_label(tr("通知"))
+                .tooltip(tr("通知"))
+                .response()
+        } else {
+            ui.button(tr("通知"))
+                .icon(I::Bell)
+                .small()
+                .ghost()
+                .icon_only()
+                .tooltip(tr("通知"))
+                .response()
+        };
 
         let mut dismiss_keys: Vec<&'static str> = Vec::new();
         ui.with_theme(t.with_radius(12), |ui| {
             ui.popover(&trigger)
+                .side(cpui::Side::Top)
                 .align(cpui::Align::End)
                 .w(330)
                 .children(|ui| {
@@ -1046,7 +1059,15 @@ impl Cwarden {
                 .children(|ui| self.account_card(ui));
         }
         let badge = self.dev.access_badge();
-        let width = if editing { 34. } else { 90. } + if badge { 28. } else { 0. };
+        let notices = self.notice_count();
+        let bell_width = if editing {
+            0.
+        } else if notices > 0 {
+            44.
+        } else {
+            28.
+        };
+        let width = if editing { 34. } else { 90. } + if badge { 28. } else { 0. } + bell_width;
         let seconds = self.clipboard.remaining();
         if seconds > 0 && !editing {
             ui.overlay(cpui::Place::At(w - width - 142., h - 41.))
@@ -1092,6 +1113,7 @@ impl Cwarden {
                             self.open_settings(ui);
                         }
                         if !editing {
+                            self.notifications_bell(ui);
                             if button(ui, I::Refresh, tr("重新同步  Ctrl+R"), self.can_sync()) {
                                 self.change(Change::Sync);
                             }

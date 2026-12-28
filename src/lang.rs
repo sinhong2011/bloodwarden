@@ -810,6 +810,13 @@ pub fn tr(value: &str) -> &str {
         "關閉通知" => "Dismiss",
         "已略過部分項目" => "Some items skipped",
         "離線副本錯誤" => "Offline copy error",
+        "強度良好 · 獨立密碼" => "Strong · unique",
+        "密碼過短" => "Weak password",
+        "未加密網站（HTTP）" => "Sent unencrypted (http://)",
+        "超過三年未更換" => "Unchanged for over 3 years",
+        "可開啟兩步驟驗證" => "Two-step login available",
+        "類型" => "Type",
+        "卡片" => "Card",
         _ => value,
     }
 }
