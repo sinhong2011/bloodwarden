@@ -8,6 +8,7 @@ mod bridge;
 mod cache;
 mod chrome;
 mod cloud_ui;
+mod codes_view;
 mod desktop;
 mod developer;
 mod frame;
@@ -15,6 +16,7 @@ mod fuzzy;
 mod generate;
 mod graphite;
 mod health;
+mod health_view;
 mod hello;
 mod hotkeys;
 mod item_fields;
@@ -96,6 +98,11 @@ struct Browser {
     unlock_options: bool,
     page: Page,
     audit: health::Filter,
+    audit_show_all_reuse: bool,
+    codes_filter: codes_view::Filter,
+    codes_recent: Vec<Uuid>,
+    codes_copied: Option<(Uuid, Instant)>,
+    dismissed_notices: std::collections::HashSet<&'static str>,
     scan: breach::Scan,
     review: Option<review::Review>,
     cloud: Option<Box<cloud_ui::Panel>>,
@@ -1550,7 +1557,13 @@ mod tests {
             src.passkeys.push(c);
             src.has_passkey = true;
         }
-        h.click(Role::Button, "合併欄位");
+        h.frame();
+        let merge_btn = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some("合併欄位"))
+            .unwrap();
+        h.click_at(merge_btn.center());
         h.frame();
         h.get(Role::Button, "儲存合併");
         h.click(Role::CheckBox, "附件");
@@ -1560,13 +1573,23 @@ mod tests {
         snapshot(&h, "merge");
         h.click(Role::Button, "取消");
         h.frame();
-        h.click(Role::Button, "引導更換密碼");
+        let rotate_btn = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some("引導更換密碼"))
+            .unwrap();
+        h.click_at(rotate_btn.center());
         h.frame();
         h.get(Role::Button, "更新保險庫");
         snapshot(&h, "rotate");
         h.click(Role::Button, "取消");
         h.frame();
-        h.click(Role::Button, "保留此筆並清理副本");
+        let copies_btn = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some("保留此筆並清理副本"))
+            .unwrap();
+        h.click_at(copies_btn.center());
         h.frame();
         h.click(Role::CheckBox, "Contoso");
         h.frame();
@@ -1583,6 +1606,9 @@ mod tests {
         h.key(cpui::Key::Escape);
         h.frame();
         assert!(h.app.browser.review.is_none() && h.app.browser.scan.progress().is_none());
+        h.click(Role::Button, "顯示全部結果");
+        h.frame();
+        assert!(h.app.browser.audit == Filter::All);
         h.click(Role::Button, "查看重用項目");
         h.frame();
         assert!(matches!(h.app.browser.audit, Filter::SamePassword(_)));
@@ -1615,6 +1641,62 @@ mod tests {
         h.app.lock();
         assert!(h.app.connection.is_none());
         assert!(h.app.browser.scan.progress().is_none());
+        Ok(())
+    }
+    #[test]
+    fn codes_and_health_sidebar_pages() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut h = screen(true);
+        let form = local::Form {
+            path: dir.path().join("Tools.kdbx"),
+            create: true,
+            write: true,
+            ..Default::default()
+        };
+        let (store, mut vault) = form.open(Zeroizing::new("only test".into()))?;
+        let mut totp_item = Item::new();
+        totp_item.id = Uuid::new_v4();
+        totp_item.name = "GitHub".into();
+        totp_item.data.insert("username", "octocat".into());
+        totp_item.data.insert("password", "short".into());
+        totp_item.data.insert("uri", "http://example.org".into());
+        totp_item.data.insert(
+            "totp",
+            "otpauth://totp/GitHub:octocat?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into(),
+        );
+        vault.items.push(totp_item);
+        vault.index();
+        h.app.server = 4;
+        h.app.email = "Tools.kdbx".into();
+        h.app.local = store.form.clone();
+        h.app.connection = Some(Connection {
+            session: Arc::new(Backend::Local(store)),
+            vault: Arc::new(vault),
+            sync: Default::default(),
+        });
+        h.frame();
+
+        // Click Verification codes in the sidebar
+        h.click(Role::Link, "動態驗證碼");
+        h.frame();
+        assert!(h.app.browser.page == Page::Codes);
+        h.get(Role::TextInput, "篩選驗證碼");
+        h.get(Role::Button, "開啟項目");
+
+        // Click Password health in the sidebar
+        h.click(Role::Link, "密碼健檢");
+        h.frame();
+        assert!(h.app.browser.page == Page::Audit);
+        h.get(Role::Button, "檢查密碼洩漏");
+        let open_btn = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some("開啟項目"))
+            .unwrap();
+        h.click_at(open_btn.center());
+        h.frame();
+        assert!(h.app.browser.page == Page::All);
+        assert!(h.app.browser.selected.is_some());
         Ok(())
     }
     #[test]

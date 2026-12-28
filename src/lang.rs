@@ -756,6 +756,67 @@ pub fn tr(value: &str) -> &str {
         "最近修改" => "Modified",
         "日期" => "Date",
         "分組" => "Grouped",
+        "全部" => "All",
+        "篩選驗證碼" => "Filter codes",
+        "所有驗證碼" => "All codes",
+        "尚無最近使用的驗證碼" => "No recently used codes",
+        "還沒有動態驗證碼" => "No verification codes",
+        "點擊任一張驗證碼卡片複製後，會顯示在這裡。" => "Copy a code to see it here.",
+        "在登入項目中加入一次性密碼金鑰後，驗證碼會顯示在這裡。" => {
+            "Add a code secret to a login to see it here."
+        }
+        "倒數結束時會更新所有相同週期的驗證碼" => {
+            "Every code with this period renews when the ring runs out."
+        }
+        "開啟項目" => "Open item",
+        "再次檢查密碼洩漏" => "Check again",
+        "僅傳送密碼 SHA-1 雜湊的前 5 碼至 Have I Been Pwned，密碼絕不離開此裝置。" => {
+            "Sends only the first 5 characters of each password's SHA-1 hash to Have I Been Pwned. Passwords never leave this device."
+        }
+        "狀態良好" => "Looking good",
+        "沒有發現過短、重複使用或未加密的密碼。可執行密碼洩漏檢查進一步確認。" => {
+            "No weak, reused or unsecured passwords. Check for breaches to be sure."
+        }
+        "沒有發現需要注意的密碼風險。" => "No issues found.",
+        "新增驗證碼" => "Add code",
+        "更新卡片" => "Update card",
+        "這些密碼曾出現在已知外洩紀錄中，請儘速至各網站更換。" => {
+            "These passwords appear in known breaches. Change them on each site."
+        }
+        "只要其中一個網站外洩，所有共用相同密碼的帳號都會暴露。請為每個網站設定獨立密碼。" => {
+            "One leak exposes every site that shares a password. Give each its own."
+        }
+        "過短或過於簡單的密碼容易被猜測，建議更換為更長的隨機密碼。" => {
+            "Short or simple passwords are easy to guess. Generate a longer one."
+        }
+        "這些網站使用未加密的 http:// 連線，密碼可能以明文傳輸。" => {
+            "These sites are saved with http://, so the password travels unencrypted."
+        }
+        "這些網站支援兩步驟驗證，建議開啟後將驗證碼金鑰存到這裡。" => {
+            "These sites offer one-time codes. Turn two-step login on there, then save the code here."
+        }
+        "已到期或將在 60 天內到期，收到新卡後請更新到期日。" => {
+            "Expired, or expiring in the next two months. Put the new card's dates in once it arrives."
+        }
+        "相同網站與帳號被重複儲存了多筆，建議保留正確的一筆並合併或清理副本。" => {
+            "The same username for the same site, saved more than once. Keep the one that's right and clean up the rest."
+        }
+        "已超過三年未更換。若為重要帳號，建議更新為新的獨立密碼。" => {
+            "Unchanged for three years or more. Worth updating for an account that matters."
+        }
+        "通知" => "Notifications",
+        "清除" => "Clear",
+        "沒有待處理的通知" => "Nothing waiting.",
+        "關閉通知" => "Dismiss",
+        "已略過部分項目" => "Some items skipped",
+        "離線副本錯誤" => "Offline copy error",
+        "強度良好 · 獨立密碼" => "Strong · unique",
+        "密碼過短" => "Weak password",
+        "未加密網站（HTTP）" => "Sent unencrypted (http://)",
+        "超過三年未更換" => "Unchanged for over 3 years",
+        "可開啟兩步驟驗證" => "Two-step login available",
+        "類型" => "Type",
+        "卡片" => "Card",
         _ => value,
     }
 }

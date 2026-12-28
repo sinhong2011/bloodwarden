@@ -185,10 +185,18 @@ impl Cwarden {
         let workspace =
             self.connection.is_some() && !self.tab_list && self.bridge.request.is_none();
         if workspace && enabled && ui.shortcut_pressed(Shortcut::command('f')) {
-            self.browser.page = Page::All;
+            if self.browser.page == Page::Codes {
+                self.browser.focus_search = true;
+            } else {
+                self.browser.page = Page::All;
+            }
         }
-        let tools =
-            workspace && !self.browser.editing() && !matches!(self.browser.page, Page::Generator);
+        let tools = workspace
+            && !self.browser.editing()
+            && !matches!(
+                self.browser.page,
+                Page::Generator | Page::Codes | Page::Audit
+            );
         let left = if self.collapsed {
             48
         } else {
@@ -332,6 +340,147 @@ impl Cwarden {
             ui.request_repaint();
         } else if let Some(change) = change {
             self.change(change);
+        }
+    }
+    fn notice_count(&self) -> usize {
+        let Some(c) = &self.connection else {
+            return 0;
+        };
+        let offline = c.session.offline();
+        let v = &c.vault;
+        let mut n = 0;
+        if v.skipped > 0 && !self.browser.dismissed_notices.contains("skipped") {
+            n += 1;
+        }
+        if v.cache_error && !self.browser.dismissed_notices.contains("cache_error") {
+            n += 1;
+        }
+        if offline && !v.local && !self.browser.dismissed_notices.contains("offline") {
+            n += 1;
+        }
+        n
+    }
+    fn notifications_bell(&mut self, ui: &mut Ui<'_>) {
+        let Some(c) = &self.connection else {
+            return;
+        };
+        let t = ui.theme();
+        let offline = c.session.offline();
+        let v = &c.vault;
+
+        let mut notices: Vec<(&'static str, I, Color, &'static str, String)> = Vec::new();
+        if v.skipped > 0 && !self.browser.dismissed_notices.contains("skipped") {
+            notices.push((
+                "skipped",
+                I::Alert,
+                t.warning,
+                tr("已略過部分項目"),
+                crate::lang::localized!(
+                    "有 {} 筆項目需要額外驗證或無法解密，已略過。",
+                    "Skipped {} items that need verification or could not be decrypted.",
+                    v.skipped
+                ),
+            ));
+        }
+        if v.cache_error && !self.browser.dismissed_notices.contains("cache_error") {
+            notices.push((
+                "cache_error",
+                I::Alert,
+                t.danger,
+                tr("離線副本錯誤"),
+                tr("無法更新離線副本，請檢查本機儲存空間。").into(),
+            ));
+        }
+        if offline && !v.local && !self.browser.dismissed_notices.contains("offline") {
+            notices.push((
+                "offline",
+                I::WifiOff,
+                t.muted_foreground,
+                tr("離線模式"),
+                tr("正在查閱個人保險庫的離線副本。鎖定後重新登入即可同步。").into(),
+            ));
+        }
+
+        let count = notices.len();
+        let trigger = if count > 0 {
+            ui.button(count.to_string())
+                .icon(I::Bell)
+                .small()
+                .ghost()
+                .aria_label(tr("通知"))
+                .tooltip(tr("通知"))
+                .response()
+        } else {
+            ui.button(tr("通知"))
+                .icon(I::Bell)
+                .small()
+                .ghost()
+                .icon_only()
+                .tooltip(tr("通知"))
+                .response()
+        };
+
+        let mut dismiss_keys: Vec<&'static str> = Vec::new();
+        ui.with_theme(t.with_radius(12), |ui| {
+            ui.popover(&trigger)
+                .side(cpui::Side::Top)
+                .align(cpui::Align::End)
+                .w(330)
+                .children(|ui| {
+                    ui.column().w_fill().gap(10).p(4).children(|ui| {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text(tr("通知")).font_semibold();
+                            if count > 0 {
+                                ui.badge(count.to_string());
+                            }
+                            ui.spacer();
+                            if !notices.is_empty()
+                                && ui.button(tr("清除")).small().ghost().clicked()
+                            {
+                                for (key, ..) in &notices {
+                                    dismiss_keys.push(*key);
+                                }
+                            }
+                        });
+                        if notices.is_empty() {
+                            ui.text(tr("沒有待處理的通知"))
+                                .text_sm()
+                                .muted()
+                                .my(8);
+                        } else {
+                            for (key, icon, color, title, body) in &notices {
+                                ui.row()
+                                    .w_fill()
+                                    .p(10)
+                                    .gap(10)
+                                    .rounded(12)
+                                    .bg(graphite::strong(t))
+                                    .border(1, graphite::edge(t))
+                                    .children(|ui| {
+                                        ui.icon(*icon).size(16).text_color(*color);
+                                        ui.column().w_fill().gap(2).children(|ui| {
+                                            ui.text(*title).font_semibold().text_sm();
+                                            ui.text(body).text_sm().muted().w_fill();
+                                        });
+                                        if ui
+                                            .button(tr("關閉通知"))
+                                            .icon(I::Close)
+                                            .small()
+                                            .ghost()
+                                            .icon_only()
+                                            .tooltip(tr("關閉通知"))
+                                            .clicked()
+                                        {
+                                            dismiss_keys.push(*key);
+                                        }
+                                    });
+                            }
+                        }
+                    });
+                });
+        });
+        for key in dismiss_keys {
+            self.browser.dismissed_notices.insert(key);
         }
     }
     pub fn tab_picker(&mut self, ui: &mut Ui<'_>) {
@@ -910,7 +1059,15 @@ impl Cwarden {
                 .children(|ui| self.account_card(ui));
         }
         let badge = self.dev.access_badge();
-        let width = if editing { 34. } else { 90. } + if badge { 28. } else { 0. };
+        let notices = self.notice_count();
+        let bell_width = if editing {
+            0.
+        } else if notices > 0 {
+            44.
+        } else {
+            28.
+        };
+        let width = if editing { 34. } else { 90. } + if badge { 28. } else { 0. } + bell_width;
         let seconds = self.clipboard.remaining();
         if seconds > 0 && !editing {
             ui.overlay(cpui::Place::At(w - width - 142., h - 41.))
@@ -956,6 +1113,7 @@ impl Cwarden {
                             self.open_settings(ui);
                         }
                         if !editing {
+                            self.notifications_bell(ui);
                             if button(ui, I::Refresh, tr("重新同步  Ctrl+R"), self.can_sync()) {
                                 self.change(Change::Sync);
                             }
