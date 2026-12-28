@@ -12,6 +12,70 @@ pub fn tr(value: &str) -> &str {
         return value;
     }
     match value {
+        "匯入完成" => "Import complete",
+        "帳戶" => "Accounts",
+        "安全性" => "Security",
+        "快捷鍵" => "Shortcuts",
+        "開發者" => "Developer",
+        "授權條款" => "License",
+        "關於" => "About",
+        "保險庫鎖定" => "Vault lock",
+        "桌面行為" => "Desktop behavior",
+        "桌面指令" => "Desktop commands",
+        "目前的保險庫" => "Current vault",
+        "視窗快捷鍵" => "Window shortcuts",
+        "關閉設定" => "Close settings",
+        "來源程式碼" => "Source code",
+        "鎖定全部保險庫" => "Lock all vaults",
+        "同步設定" => "Sync settings",
+        "已拒絕" => "Denied",
+        "已核准" => "Approved",
+        "無法讀取本機設定" => "Cannot read local settings.",
+        "無法儲存本機設定" => "Cannot save local settings.",
+        "程式檔案無效" => "Invalid executable.",
+        "捷徑名稱已使用" => "Shortcut already exists.",
+        "請輸入英數字、底線或連字號組成的捷徑名稱" => {
+            "Use 1–48 letters, digits, underscores or hyphens."
+        }
+        "請指定本機 EXE 和工作目錄的完整路徑" => {
+            "Choose a local executable and working directory using absolute paths."
+        }
+        "參數無效" => "Invalid arguments.",
+        "請選擇金鑰" => "Select a key.",
+        "請使用不重複的金鑰變數，例如 API_KEY 或 SERVICE_TOKEN" => {
+            "Use unique variables ending in KEY, TOKEN, SECRET, PASSWORD or CREDENTIALS, such as API_KEY."
+        }
+        "金鑰欄位無法使用" => "Choose an available credential field.",
+        "驗證、同步或程式檢查失敗" => "Verification, refresh or launch failed.",
+        "程式已變更或停用，請重新檢查並儲存" => {
+            "Program changed or disabled. Review and save again."
+        }
+        "移除" => "Remove",
+        "一般" => "General",
+        "瀏覽器" => "Browser",
+        "新增登入資料" => "New Login",
+        "新增安全筆記" => "New Secure Note",
+        "新增付款卡" => "New Card",
+        "新增身分資料" => "New Identity",
+        "新增 SSH 金鑰" => "New SSH Key",
+        "新增銀行帳戶" => "New Bank Account",
+        "新增駕照" => "New Driver’s License",
+        "新增護照" => "New Passport",
+        "新增分享連結" => "New Send",
+        "在此新增項目" => "New Item Here",
+        "新增最愛項目" => "New Favorite",
+        "在此搜尋" => "Search Here",
+        "複製資料夾路徑" => "Copy Folder Path",
+        "新增子資料夾" => "New Subfolder",
+        "重新命名資料夾" => "Rename Folder",
+        "刪除空資料夾" => "Delete Empty Folder",
+        "找不到資料夾" => "Folder not found",
+        "資料夾已存在" => "Folder already exists",
+        "資料夾包含子資料夾" => "Folder has subfolders",
+        "資料夾已變更或非空" => "Folder changed or is not empty",
+        "最近使用" => "Recent",
+        "從最近使用移除" => "Remove from recent",
+        "無法更新最近使用清單" => "Could not update recent accounts",
         "編輯項目" => "Edit item",
         "新增資料夾" => "New folder",
         "所有項目" => "All items",
@@ -44,7 +108,7 @@ pub fn tr(value: &str) -> &str {
         "返回" => "Back",
         "解鎖" => "Unlock",
         "切換" => "Switch",
-        "關閉此分頁" => "Close tab",
+        "關閉保險庫" => "Close vault",
         "Ctrl+1–9 切換分頁     Ctrl+L 鎖定全部     閒置 5 分鐘自動鎖定" => {
             "Ctrl+1–9 Switch tabs     Ctrl+L Lock all     Auto-lock after 5 minutes"
         }
@@ -98,6 +162,8 @@ pub fn tr(value: &str) -> &str {
         }
         "驗證碼（選填）" => "Verification code (optional)",
         "驗證碼" => "Code",
+        "裝置驗證碼" => "Device verification code",
+        "更多操作" => "More actions",
         "6 位數驗證碼" => "6-digit code",
         "驗證器" => "Authenticator",
         "新裝置郵件" => "Device email",
@@ -116,6 +182,7 @@ pub fn tr(value: &str) -> &str {
         "閒置 5 分鐘後鎖定  ·  剪貼簿保留 30 秒" => {
             "Auto-lock in 5 minutes  ·  Clipboard clears in 30 seconds"
         }
+        "已設定" => "Configured",
         "重新同步  Ctrl+R" => "Sync  Ctrl+R",
         "外部檔案已變更。草稿仍在，已暫停儲存。" => {
             "File changed outside Cwarden. Draft preserved, saving paused."
@@ -219,6 +286,33 @@ pub fn tr(value: &str) -> &str {
         "隱藏" => "Hidden",
         "移除新欄位" => "Remove field",
         "新增自訂欄位" => "Add custom field",
+        "自訂欄位" => "Custom fields",
+        "欄位操作" => "Field actions",
+        "欄位類型" => "Field type",
+        "移除欄位" => "Remove field",
+        "文字" => "Text",
+        "布林值" => "Boolean",
+        "請先清空內容，再改用布林值" => "Clear the value before switching to Boolean",
+        "連結欄位（唯讀）" => "Linked field (read-only)",
+        "上移" => "Move up",
+        "下移" => "Move down",
+        "新增網站" => "Add website",
+        "網站操作" => "Website actions",
+        "移除網站" => "Remove website",
+        "匹配規則" => "Match detection",
+        "預設（同源）" => "Default (origin)",
+        "基礎網域" => "Base domain",
+        "主機" => "Host",
+        "開頭符合" => "Starts with",
+        "完全符合" => "Exact",
+        "正規表示式" => "Regular expression",
+        "永不符合" => "Never",
+        "欄位名稱重複或無效" => "Duplicate or reserved field name",
+        "正規表示式無效或過於複雜" => "Invalid or overly complex regular expression",
+        "不支援的匹配規則" => "Unsupported match rule",
+        "正規表示式會比對完整網址，請限制允許的主機。" => {
+            "Patterns match the full URL. Restrict the allowed hosts."
+        }
         "請至少選擇一種字元" => "Select at least one character type",
         "重新產生" => "Regenerate",
         "小寫字母  a–z" => "Lowercase  a–z",
@@ -254,6 +348,21 @@ pub fn tr(value: &str) -> &str {
         "填入" => "Fill",
         "找不到符合此 HTTPS 網址的登入資料。" => "No logins match this HTTPS origin.",
         "新增附件" => "Add file",
+        "替換附件" => "Replace file",
+        "附件操作" => "File actions",
+        "復原附件變更" => "Undo attachment changes",
+        "儲存時移除" => "Remove on save",
+        "儲存時替換" => "Replace on save",
+        "拖放檔案至此" => "Drop files here",
+        "儲存時套用變更 · 每次最多 64 MiB" => "Applied on save · 64 MiB total per save",
+        "附件名稱無效" => "Invalid file name",
+        "已有同名附件" => "Choose a different attachment name",
+        "附件總大小超過 64 MiB" => "Selected files exceed 64 MiB",
+        "附件已變更，請重新選取" => "File changed. Select it again.",
+        "無法選取此檔案" => "Cannot attach this file",
+        "項目已儲存，附件未全部確認。請重新同步並檢查附件。" => {
+            "Item saved. Some attachment changes could not be confirmed. Sync and check attachments."
+        }
         "連線後可下載附件。" => "Connect to download files.",
         "匯出時會建立未加密的檔案。" => "Export creates an unencrypted file.",
         "顯示加密後大小。匯出檔案不含加密保護。" => {
@@ -271,7 +380,9 @@ pub fn tr(value: &str) -> &str {
         "保險庫已有符合的通行金鑰" => "This passkey already exists in your vault",
         "以 Windows Hello 確認並新增登入項目" => "Confirm with Windows Hello and save",
         "Windows Hello 登入" => "Use Windows Hello",
-        "目前分頁沒有符合網站要求的通行金鑰" => "No eligible passkeys in this tab",
+        "目前保險庫沒有符合網站要求的通行金鑰" => {
+            "No eligible passkeys in this vault"
+        }
         "登入資料" => "Logins",
         "安全筆記" => "Secure notes",
         "付款卡" => "Cards",
@@ -374,8 +485,26 @@ pub fn tr(value: &str) -> &str {
         "請選擇新裝置驗證並輸入郵件中的驗證碼" => {
             "Choose device email and enter the verification code."
         }
-        "登入失敗，請檢查帳號、主密碼及驗證碼" => {
-            "Sign-in failed. Check account, password and code."
+        "伺服器要求其他兩步驗證方式，請使用網頁版登入" => {
+            "This account requires another two-step method. Use the web vault."
+        }
+        "伺服器要求 CAPTCHA，請透過網頁版完成驗證" => {
+            "The server requires CAPTCHA. Complete verification in the web vault."
+        }
+        "伺服器拒絕此用戶端版本，請檢查伺服器的版本要求" => {
+            "The server rejected this client version. Check its version requirements."
+        }
+        "伺服器未接受登入資料，請核對伺服器、電子郵件及主密碼" => {
+            "The server rejected the credentials. Check the server, email and master password."
+        }
+        "伺服器未接受驗證碼，請確認驗證方式並使用新碼" => {
+            "Code rejected. Check the verification method and enter a fresh code."
+        }
+        "伺服器拒絕登入（HTTP 400），請查看伺服器的登入紀錄" => {
+            "Sign-in rejected (HTTP 400). Check the server's sign-in logs."
+        }
+        "登入端點未傳回 JSON（HTTP 400），請檢查伺服器網址及反向代理" => {
+            "Unexpected sign-in response (HTTP 400). Check the server URL and reverse proxy."
         }
         "伺服器未傳回加密金鑰" => "Missing encrypted key",
         "無法解鎖保險庫" => "Could not unlock vault",
@@ -394,9 +523,9 @@ pub fn tr(value: &str) -> &str {
         "KeePass · 本機 KDBX" => "KeePass · Local KDBX",
         "V2 · 帳戶證明已驗證" => "V2 · Account proof verified",
         "V1 · 傳統欄位加密" => "V1 · Legacy encryption",
-        "這個保險庫已在其他分頁開啟" => "This vault is already open in another tab",
+        "這個保險庫已開啟" => "This vault is already open",
         "兩次主密碼不一致" => "Master passwords do not match",
-        "這個帳號已在其他分頁開啟" => "Account already open in another tab",
+        "這個帳號已開啟" => "Account already open",
         "已匯出未加密的附件" => "Unencrypted file exported",
         "已更新附件" => "Attachments updated",
         "已載入其他變更並保留草稿" => "Changes loaded and draft preserved",
@@ -412,13 +541,16 @@ pub fn tr(value: &str) -> &str {
         "已與伺服器同步" => "Synced with server",
         "顯示 Cwarden" => "Show Cwarden",
         "命令面板" => "Command palette",
-        "立即同步" => "Sync now",
+        "鎖定全部" => "Lock all",
         "鎖定所有保險庫" => "Lock all vaults",
         "隱藏到系統匣" => "Hide to tray",
         "結束 Cwarden" => "Quit Cwarden",
         "同步" => "Sync",
         "新增保險庫" => "Open another vault",
-        "搜尋命令或項目" => "Search commands or items",
+        "搜尋項目或輸入 > 查找命令" => "Search items or type > for commands",
+        "搜尋項目、#資料夾、@帳戶、type: 或 > 命令" => {
+            "Search items, #folder, @account, type: or > commands"
+        }
         "↑↓ 選擇     Enter 執行     Esc 關閉" => "↑↓ Select     Enter Run     Esc Close",
         "設定" => "Settings",
         "命令面板  Ctrl+K" => "Command palette  Ctrl+K",
@@ -464,6 +596,60 @@ pub fn tr(value: &str) -> &str {
             "This item includes an HTTP address. Check whether the site supports HTTPS."
         }
         "解鎖保險庫" => "Unlock vault",
+        "匯入保險庫" => "Import vault",
+        "匯出保險庫" => "Export vault",
+        "已儲存明文 CSV" => "Plaintext CSV saved",
+        "已儲存加密 JSON" => "Encrypted JSON saved",
+        "儲存明文 CSV" => "Save plaintext CSV",
+        "我了解 CSV 含明文密碼及驗證碼金鑰" => {
+            "I understand CSV includes plaintext passwords and TOTP secrets"
+        }
+        "匯出 CSV" => "Export CSV",
+        "分享檔案" => "Send file",
+        "邀請成員" => "Invite member",
+        "確認傳送邀請" => "Send invitation",
+        "檢查邀請" => "Review invitation",
+        "更多解鎖選項" => "More unlock options",
+        "按 Enter 解鎖" => "Press Enter to unlock",
+        "成員" => "Members",
+        "近七日活動" => "Last 7 days",
+        "離開組織…" => "Leave organization…",
+        "確認離開" => "Confirm departure",
+        "匯入 Bitwarden JSON" => "Import Bitwarden JSON",
+        "匯出 Bitwarden JSON" => "Export Bitwarden JSON",
+        "分享連結" => "Send links",
+        "建立分享連結" => "Create Send",
+        "組織與集合" => "Organizations and collections",
+        "管理共享集合" => "Manage collections",
+        "移至組織…" => "Move to organization…",
+        "確認變更" => "Confirm changes",
+        "套用集合" => "Apply collections",
+        "沒有可用的組織" => "No organizations available",
+        "複製連結" => "Copy link",
+        "確認撤銷" => "Confirm revocation",
+        "撤銷" => "Revoke",
+        "已更新 Bitwarden" => "Bitwarden updated",
+        "確認匯入" => "Confirm import",
+        "預覽匯入" => "Preview import",
+        "檔案密碼" => "File password",
+        "確認密碼" => "Confirm password",
+        "選擇檔案" => "Select file",
+        "儲存加密檔案" => "Save encrypted file",
+        "連結密碼（選填）" => "Link password (optional)",
+        "有效小時" => "Hours",
+        "讀取上限" => "Access limit",
+        "新增帳號…" => "Add account…",
+        "立即同步" => "Sync now",
+        "開啟 KeePass…" => "Open KeePass…",
+        "匯出加密副本…" => "Export encrypted copy…",
+        "帳號設定…" => "Settings…",
+        "登出…" => "Log out…",
+        "登出" => "Log out",
+        "複製名稱" => "Copy name",
+        "複製筆記" => "Copy notes",
+        "複製網站" => "Copy website",
+        "開啟網站" => "Open website",
+        "建立副本" => "Duplicate",
         "複製帳號" => "Copy username",
         "Enter 開啟" => "Enter to open",
         "無法產生驗證碼" => "Could not generate a code",

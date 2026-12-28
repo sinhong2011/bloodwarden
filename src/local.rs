@@ -25,6 +25,14 @@ pub struct Form {
     pub write: bool,
 }
 impl Form {
+    pub fn matches_file(&self, path: &Path) -> bool {
+        !self.create
+            && !path.as_os_str().is_empty()
+            && !self.path.as_os_str().is_empty()
+            && (self.path == path
+                || matches!((self.path.canonicalize(), path.canonicalize()),
+                (Ok(a), Ok(b)) if a == b))
+    }
     fn key(&self, password: &str) -> Result<DatabaseKey> {
         let mut key = DatabaseKey::new();
         if !password.is_empty() {
@@ -114,6 +122,26 @@ impl Store {
             )?,
         ))
     }
+    pub fn export_copy(&self, path: &Path) -> Result<()> {
+        let bytes = fs::read(&self.form.path)?;
+        ensure!(
+            self.fingerprint() == Some(Sha256::digest(&bytes).into()),
+            "檔案已變更，請重新整理"
+        );
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("無效的檔案路徑")?)?;
+        tmp.write_all(&bytes)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist_noclobber(path)?;
+        Ok(())
+    }
+    pub fn developer_snapshot(&self, vault: &Vault) -> Result<Vault> {
+        let bytes = fs::read(&self.form.path)?;
+        let stamp: [u8; 32] = Sha256::digest(&bytes).into();
+        ensure!(self.fingerprint() == Some(stamp), "請先同步檔案");
+        let fresh = project(&read(&bytes, &self.form.key(&self.password)?)?);
+        ensure!(fresh.owner == vault.owner);
+        Ok(fresh)
+    }
     pub fn fingerprint(&self) -> Option<[u8; 32]> {
         self.stamp.try_lock().ok().map(|s| *s)
     }
@@ -127,7 +155,7 @@ impl Store {
         let mut db = read(&bytes, &key)?;
         ensure!(
             db.root().id().uuid() == vault.owner,
-            "路徑指向不同保險庫，請另開分頁"
+            "路徑指向不同保險庫，請從帳號選單開啟另一個保險庫"
         );
         if let Change::RefreshDraft(id, ref folder) = change {
             let latest = project(&db);
@@ -323,6 +351,31 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
             crate::attachments::modify(db, id, op)?;
             Ok(Some(id))
         }
+        Change::Subfolder(id, name) => {
+            let mut parent = db
+                .group_mut(GroupId::from(Uuid::parse_str(&id)?))
+                .context("找不到資料夾")?;
+            parent.add_group().name = name;
+            Ok(None)
+        }
+        Change::RenameFolder(id, name) => {
+            db.group_mut(GroupId::from(Uuid::parse_str(&id)?))
+                .context("找不到資料夾")?
+                .name = name;
+            Ok(None)
+        }
+        Change::DeleteFolder(id) => {
+            let group = db
+                .group_mut(GroupId::from(Uuid::parse_str(&id)?))
+                .context("找不到資料夾")?;
+            ensure!(
+                group.entry_ids().next().is_none() && group.group_ids().next().is_none(),
+                "資料夾已變更或非空"
+            );
+            ensure!(group.id() != root, "無法刪除根資料夾");
+            group.remove();
+            Ok(None)
+        }
         Change::Folder(name) => {
             db.root_mut().add_group().name = name;
             Ok(None)
@@ -421,8 +474,92 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
                 entry.times = times;
             }
             let mut e = entry.track_changes();
+            for change in crate::attachments::prepare(&i)? {
+                let original = i.attachments.get(change.index);
+                let value = if let Some((name, _)) = original {
+                    let original = e
+                        .as_mut()
+                        .as_ref()
+                        .attachment_by_name(name)
+                        .context("找不到附件")?
+                        .data
+                        .clone();
+                    e.as_mut().remove_attachment_by_name(name);
+                    Some(original)
+                } else {
+                    None
+                };
+                if !change.removed {
+                    ensure!(
+                        e.as_mut()
+                            .as_ref()
+                            .attachment_by_name(change.name)
+                            .is_none(),
+                        "已有同名附件"
+                    );
+                    let value = match change.data {
+                        Some(mut bytes) => {
+                            keepass::db::Value::protected(std::mem::take(&mut *bytes))
+                        }
+                        None => value.context("找不到附件")?,
+                    };
+                    e.add_attachment(change.name, value);
+                }
+            }
             if moved {
                 e.move_to(dest)?;
+            }
+            if let Some(rows) = &i.editor_rows {
+                use keepass::db::{CustomDataItem, CustomDataValue};
+                if let Some(error) = rows.error(true, i.kind == 1) {
+                    anyhow::bail!(error);
+                }
+                if rows.fields_changed(&i) {
+                    for (name, _, _) in &i.custom {
+                        ensure!(!crate::item_fields::reserved(name), "欄位名稱重複或無效");
+                        e.fields.remove(name);
+                    }
+                    let mut order = Vec::new();
+                    for f in &rows.fields {
+                        let name = f.name.trim();
+                        ensure!(!e.fields.contains_key(name), "欄位名稱重複或無效");
+                        if f.kind == 1 {
+                            e.set_protected(name, &f.value);
+                        } else {
+                            e.set_unprotected(name, &f.value);
+                        }
+                        order.push((name, f.kind));
+                    }
+                    e.custom_data.insert(
+                        "Cwarden.Fields".into(),
+                        CustomDataItem {
+                            value: Some(CustomDataValue::String(serde_json::to_string(&order)?)),
+                            ..Default::default()
+                        },
+                    );
+                }
+                if let Some(sites) = i.changed_sites() {
+                    e.fields
+                        .retain(|key, _| crate::item_fields::extra_index(key).is_none());
+                    e.fields.remove("URL");
+                    let mut rules = Vec::new();
+                    for (n, (url, mode)) in sites.iter().enumerate() {
+                        let key = if n == 0 {
+                            "URL".to_owned()
+                        } else {
+                            format!("KP2A_URL_{n}")
+                        };
+                        e.set_protected(key, url);
+                        rules.push(*mode);
+                    }
+                    e.custom_data.insert(
+                        "Cwarden.Matches".into(),
+                        CustomDataItem {
+                            value: Some(CustomDataValue::String(serde_json::to_string(&rules)?)),
+                            ..Default::default()
+                        },
+                    );
+                }
             }
             for (k, v) in [
                 ("Title", i.name.as_str()),
@@ -432,6 +569,9 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
                 ("URL", i.get("uri")),
                 ("otp", i.get("totp")),
             ] {
+                if k == "URL" && i.editor_rows.is_some() {
+                    continue;
+                }
                 if k == "otp"
                     && e.get("otp").is_none()
                     && let Some(original) = native_otp(&e)
@@ -479,6 +619,11 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
             if i.favorite {
                 e.tags.push("Favorite".into());
             }
+            if let Some(value) = &i.api_key_update {
+                i.api_key_index()?;
+                ensure!(e.fields.get("api-key").is_some_and(|v| v.is_protected()));
+                e.set_protected("api-key", value.as_str());
+            }
             for (name, value, hidden) in &i.additions {
                 ensure!(
                     !crate::passkey::reserved(name)
@@ -506,6 +651,23 @@ fn modify(db: &mut Database, change: Change) -> Result<Option<Uuid>> {
                 entry.history = Some(Default::default());
             }
             Ok(Some(id.uuid()))
+        }
+        Change::Cloud(op) => {
+            let crate::api::cloud::Operation::Import(import) = *op else {
+                anyhow::bail!("僅支援 Bitwarden")
+            };
+            ensure!(import.folders.is_empty() && (1..=16).contains(&import.items.len()));
+            let mut last = None;
+            for item in import.items {
+                ensure!(
+                    item.id.is_nil()
+                        && item.kind == 2
+                        && item.folder.is_empty()
+                        && item.additions.iter().any(|(k, _, h)| k == "api-key" && *h)
+                );
+                last = modify(db, Change::Save(Box::new(item)))?;
+            }
+            Ok(last)
         }
         Change::Sync | Change::RefreshDraft(..) => unreachable!(),
     }
@@ -604,10 +766,30 @@ fn project(db: &Database) -> Vault {
         {
             i.data.insert("totp", otp);
         }
-        if (e.times.expires != Some(true) || e.times.expiry > Times::now())
-            && let Some(url) = e.get_url()
-        {
-            i.sites.push((url.into(), None));
+        i.expired = e.times.expires == Some(true) && e.times.expiry <= Times::now();
+        let metadata = |key: &str| match e.custom_data.get(key)?.value.as_ref()? {
+            keepass::db::CustomDataValue::String(s) => Some(s.as_str()),
+            _ => None,
+        };
+        let rules: Vec<Option<u64>> = metadata("Cwarden.Matches")
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        let order: Vec<(String, u64)> = metadata("Cwarden.Fields")
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        if i.kind == 1 {
+            if let Some(url) = e.get_url().filter(|s| !s.is_empty()) {
+                i.sites.push((url.into(), rules.first().copied().flatten()));
+            }
+            let mut extra: Vec<_> = e
+                .fields
+                .iter()
+                .filter_map(|(k, v)| Some((crate::item_fields::extra_index(k)?, v.get())))
+                .collect();
+            extra.sort_by_key(|(n, _)| *n);
+            for (n, url) in extra {
+                i.sites.push((url.clone(), rules.get(n).copied().flatten()));
+            }
         }
         i.has_passkey = e.fields.keys().any(|name| crate::passkey::reserved(name));
         if i.has_passkey
@@ -617,7 +799,7 @@ fn project(db: &Database) -> Vault {
             i.passkeys.push(c);
         }
         for (k, value) in &e.fields {
-            if crate::passkey::reserved(k) {
+            if crate::item_fields::reserved(k) {
                 continue;
             }
             if !matches!(
@@ -633,7 +815,29 @@ fn project(db: &Database) -> Vault {
                 ));
             }
         }
-        i.custom.sort_by(|a, b| a.0.cmp(&b.0));
+        let pos = |name: &str| {
+            order
+                .iter()
+                .position(|(n, _)| n == name)
+                .unwrap_or(usize::MAX)
+        };
+        i.custom
+            .sort_by(|a, b| pos(&a.0).cmp(&pos(&b.0)).then(a.0.cmp(&b.0)));
+        i.custom_types = i
+            .custom
+            .iter()
+            .map(|(name, v, hidden)| {
+                if *hidden {
+                    1
+                } else if order.get(pos(name)).is_some_and(|x| x.1 == 2)
+                    && matches!(v.as_str(), "true" | "false")
+                {
+                    2
+                } else {
+                    0
+                }
+            })
+            .collect();
         // A previous version with the same password is evidence that the
         // password was already in use then. Don't infer age from creation alone.
         if i.kind == 1 && !i.get("password").is_empty() {
@@ -710,6 +914,25 @@ mod tests {
             )
         );
         assert_eq!(vault.items[0].modified, Some(at(2025)));
+    }
+    #[test]
+    fn folder_commands() -> Result<()> {
+        let mut db = Database::new();
+        modify(&mut db, Change::Folder("Dev".into()))?;
+        let parent = project(&db).folders[0].0.clone();
+        modify(&mut db, Change::Subfolder(parent.clone(), "Git".into()))?;
+        let child = project(&db)
+            .folders
+            .into_iter()
+            .find(|f| f.1 == "Dev / Git")
+            .unwrap()
+            .0;
+        assert!(modify(&mut db, Change::DeleteFolder(parent.clone())).is_err());
+        modify(&mut db, Change::RenameFolder(child.clone(), "Tools".into()))?;
+        assert!(project(&db).folders.iter().any(|f| f.1 == "Dev / Tools"));
+        modify(&mut db, Change::DeleteFolder(child))?;
+        assert_eq!(project(&db).folders.len(), 1);
+        Ok(())
     }
     #[test]
     fn native_code_and_groups() -> Result<()> {
@@ -837,6 +1060,10 @@ mod tests {
         };
         let pass = || Zeroizing::new("Cwarden fixture".to_string());
         let (store, v) = form.clone().open(pass())?;
+        let copy = dir.path().join("Backup.kdbx");
+        store.export_copy(&copy)?;
+        assert_eq!(fs::read(&copy)?, fs::read(&form.path)?);
+        assert!(store.export_copy(&copy).is_err());
         assert!(form.open(pass()).is_err());
         let mut i = Item::new();
         i.name = "Entry".into();

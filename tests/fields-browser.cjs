@@ -29,18 +29,21 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
   try{
     if(browser==="chrome")await (await ctx.browser().newBrowserCDPSession()).send("Extensions.loadUnpacked",{path:ext});
     const sw=ctx.serviceWorkers()[0]??await ctx.waitForEvent("serviceworker",{timeout:9000});
+    await sw.evaluate(async url=>{
+      await syncSites();
+      await revokeSites([site(url).pattern]);
+    },origin);
     await ctx.route("**/*",r=>r.fulfill({contentType:"text/html",body:html}));
     const page=await ctx.newPage();
     await page.goto(origin+"/");
     await sw.evaluate(async({url,live})=>{
       const tab=(await chrome.tabs.query({active:true})).find(t=>t.url===url);
-      const {pattern,id}=site(url);
-      await chrome.scripting.registerContentScripts([{id,matches:[pattern],js:["fields.js"]}]);
-      globalThis.requests=[];
+      globalThis.requests=[];globalThis.nativeCalls=0;
       if(!live){
         chrome.runtime.sendNativeMessage=async(host,msg)=>{
           if(host!=="com.cwarden.bridge"||msg.origin!==new URL(url).origin)throw Error();
           const token="00000000-0000-4000-a000-000000000001";
+          globalThis.nativeCalls++;
           if(msg.inline?.action==="list")return {origin:msg.origin,status:"ok",rows:[{token,title:"Fixture",username:"sample@example.org"}]};
           if(!msg.save && msg.inline?.token!==token)throw Error("Unexpected request");
           requests.push(msg);
@@ -49,9 +52,24 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
           return {origin:msg.origin,username:"sample@example.org",password:"fixture-2"};
         };
       }
-      await chrome.scripting.executeScript({target:{tabId:tab.id},files:["fields.js"]});
+      if(!live && !await openPicker(tab))throw Error("Toolbar did not open the temporary picker");
     },{url:page.url(),live});
     const count=()=>sw.evaluate(()=>requests.length);
+    if(!live){
+      await page.waitForTimeout(500);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(()=>document.querySelector("#pass").value==="fixture-2",null,{timeout:3500});
+      assert.equal(await page.inputValue("#name"),user);
+      await page.fill("#pass","changed");
+      await page.click("button");await page.waitForTimeout(200);
+      assert.equal(await count(),1,"temporary access must not offer saves");
+      await sw.evaluate(()=>{globalThis.requests=[]});
+      console.log("Temporary inline picker passed without registered site scripts");
+    }
+    assert.deepEqual(await sw.evaluate(()=>syncSites(true)),["account.example.org"]);
+    assert.deepEqual(await sw.evaluate(()=>syncSites()),["account.example.org"]);
+    await page.reload();
     const submit=async pwd=>{
       await page.fill("#name",user);
       await page.fill("#pass",pwd);
@@ -124,6 +142,12 @@ const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;fo
     await resume();
     assert.equal(await page.inputValue("#pass"),"");
     assert.equal(await count(),5);
+    const before=await sw.evaluate(()=>nativeCalls);
+    await page.reload();
+    await page.waitForTimeout(450);
+    await resume();
+    assert.equal(await sw.evaluate(()=>nativeCalls),before,"no native calls before opening the picker");
+    assert.equal(await page.inputValue("#pass"),"");
     await sw.evaluate(async url=>revokeSites([site(url).pattern]),page.url());
     await page.reload();
     await submit("revoked");assert.equal(await count(),5);

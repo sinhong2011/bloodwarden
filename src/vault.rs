@@ -121,14 +121,14 @@ pub fn seal(s: &str, key: &Key) -> Result<V> {
     let enc: EncString = s.encrypt_with_key(key)?;
     Ok(V::String(enc.to_string()))
 }
-fn open(v: &V, key: &Key) -> Result<String> {
+pub(crate) fn open(v: &V, key: &Key) -> Result<String> {
     if v.is_null() {
         return Ok(String::new());
     }
     let enc: EncString = v.as_str().context("格式錯誤")?.parse()?;
     Ok(enc.decrypt_with_key(key)?)
 }
-fn binary(v: &V, key: &Key) -> Result<Vec<u8>> {
+pub(crate) fn binary(v: &V, key: &Key) -> Result<Vec<u8>> {
     let enc: EncString = v.as_str().context("缺少金鑰")?.parse()?;
     Ok(enc.decrypt_with_key(key)?)
 }
@@ -160,18 +160,23 @@ pub struct Item {
     pub archived: bool,
     pub data: BTreeMap<&'static str, String>,
     pub custom: Vec<(String, String, bool)>,
+    pub custom_types: Vec<u64>,
+    pub editor_rows: Option<Box<crate::item_fields::Rows>>,
+    pub expired: bool,
     pub groups: crate::health::Groups,
     pub modified: Option<chrono::NaiveDateTime>,
     pub password_since: Option<chrono::NaiveDate>,
     pub merge: Option<crate::review::Import>,
     pub history: Vec<(String, String)>,
     pub additions: Vec<(String, String, bool)>,
+    pub api_key_update: Option<zeroize::Zeroizing<String>>,
     pub(crate) raw: V,
     pub file_ids: Vec<String>,
     pub has_passkey: bool,
     pub passkeys: Vec<crate::passkey::Credential>,
     pub key_edit: Option<crate::passkey::Edit>,
     pub attachments: Vec<(String, usize)>,
+    pub staged_files: Vec<crate::attachments::Row>,
     pub sites: Vec<(String, Option<u64>)>,
 }
 impl Item {
@@ -270,10 +275,12 @@ impl Item {
         let sub = &src[section(kind)];
         let mut sites = Vec::new();
         for row in array(&sub["uris"]) {
-            if !row["match"].is_null() && row["match"].as_u64().is_none() {
-                continue;
-            }
-            sites.push((open(&row["uri"], key)?, row["match"].as_u64()));
+            let mode = if row["match"].is_null() {
+                None
+            } else {
+                Some(row["match"].as_u64().unwrap_or(5))
+            };
+            sites.push((open(&row["uri"], key)?, mode));
         }
         let mut data = BTreeMap::new();
         for &(field, _, _) in fields(kind) {
@@ -284,16 +291,20 @@ impl Item {
             };
             data.insert(field, open(v, key)?);
         }
+        if sites.is_empty()
+            && let Some(uri) = data.get("uri").filter(|s| !s.is_empty())
+        {
+            sites.push((uri.clone(), None));
+        }
         let mut custom = vec![];
+        let mut custom_types = vec![];
         for v in array(&src["fields"]) {
+            custom_types.push(v["type"].as_u64().unwrap_or(1));
             custom.push((
                 open(&v["name"], key)?,
                 open(&v["value"], key)?,
-                v["type"] != 0,
+                !matches!(v["type"].as_u64(), Some(0 | 2)),
             ));
-        }
-        for v in array(&sub["uris"]).iter().skip(1) {
-            custom.push(("其他網站".into(), open(&v["uri"], key)?, false));
         }
         let mut history = Vec::new();
         for entry in array(&src["passwordHistory"]) {
@@ -314,6 +325,7 @@ impl Item {
             sites,
             attachments,
             file_ids,
+            staged_files: Vec::new(),
             has_passkey: !array(&sub["fido2Credentials"]).is_empty(),
             passkeys: array(&sub["fido2Credentials"])
                 .iter()
@@ -330,9 +342,13 @@ impl Item {
             folder: raw["folderId"].as_str().unwrap_or_default().to_owned(),
             data,
             custom,
+            custom_types,
+            editor_rows: None,
+            expired: false,
             history,
             merge: None,
             additions: vec![],
+            api_key_update: None,
             groups: Default::default(),
             modified: raw["revisionDate"]
                 .as_str()
@@ -435,6 +451,34 @@ impl Item {
                 body["passwordHistory"] = V::Array(rows);
             }
         }
+        if let Some(value) = &self.api_key_update {
+            let index = old.context("missing item")?.api_key_index()?;
+            ensure!(body["fields"][index]["type"] == 1);
+            body["fields"][index]["value"] = seal(value, key)?;
+        }
+        if let Some(rows) = &self.editor_rows
+            && rows.fields_changed(self)
+        {
+            let original = array(&body["fields"]);
+            let mut list = Vec::new();
+            for row in &rows.fields {
+                let mut record = row
+                    .source
+                    .and_then(|n| original.get(n))
+                    .cloned()
+                    .unwrap_or_else(|| json!({"linkedId":null}));
+                if row.kind <= 2 {
+                    ensure!(!row.name.trim().is_empty(), "請填寫自訂欄位名稱");
+                    record["name"] = seal(row.name.trim(), key)?;
+                    record["value"] = seal(&row.value, key)?;
+                    record["type"] = json!(row.kind);
+                } else {
+                    ensure!(row.source.is_some(), "無效的連結欄位");
+                }
+                list.push(record);
+            }
+            body["fields"] = V::Array(list);
+        }
         if !self.additions.is_empty() {
             let mut list = array(&body["fields"]).to_vec();
             for (name, value, hidden) in &self.additions {
@@ -443,7 +487,19 @@ impl Item {
             }
             body["fields"] = V::Array(list);
         }
+        if old.is_none() && !self.history.is_empty() {
+            let mut entries = vec![];
+            for (date, pw) in &self.history {
+                entries.push(json!({"lastUsedDate":date,"password":seal(pw,key)?}));
+            }
+            body["passwordHistory"] = V::Array(entries);
+        }
         let sub = &mut body[section(self.kind)];
+        if old.is_none() && self.kind == 1 {
+            for c in &self.passkeys {
+                c.append_legacy(sub, key)?;
+            }
+        }
         if sub.is_null() {
             *sub = json!({});
         }
@@ -453,7 +509,20 @@ impl Item {
         if self.kind == 2 {
             sub["type"] = json!(0);
         }
+        if let Some(sites) = self.changed_sites() {
+            let mut next = Vec::new();
+            for (url, mode) in sites {
+                next.push(json!({"uri":seal(&url,key)?,"match":mode}));
+            }
+            sub["uris"] = V::Array(next);
+            sub.as_object_mut()
+                .context("網站資料格式錯誤")?
+                .remove("uri");
+        }
         for &(field, _, _) in fields(self.kind) {
+            if field == "uri" && self.editor_rows.is_some() {
+                continue;
+            }
             let value = self.get(field);
             if old.is_some_and(|o| o.get(field) == value) {
                 continue;
@@ -475,6 +544,15 @@ impl Item {
                     uris[0]["uri"] = enc;
                     uris[0]["uriChecksum"] = V::Null;
                 }
+                if old.is_none() && !uris.is_empty() {
+                    for (idx, (url, mode)) in self.sites.iter().enumerate() {
+                        if idx == 0 {
+                            uris[0]["match"] = json!(mode);
+                        } else {
+                            uris.push(json!({"uri":seal(url,key)?,"match":mode}));
+                        }
+                    }
+                }
                 sub["uris"] = V::Array(uris);
                 sub.as_object_mut()
                     .context("網站資料格式錯誤")?
@@ -489,6 +567,7 @@ impl Item {
 #[derive(Default)]
 pub struct Vault {
     pub local: bool,
+    pub cloud: crate::api::cloud::Directory,
     pub org_keys: HashMap<String, Key>,
     pub owner: Uuid,
     pub items: Vec<Item>,
@@ -556,6 +635,7 @@ impl Vault {
                 vault.skipped += 1;
             }
         }
+        vault.cloud = crate::api::cloud::Directory::decode(raw, key, &orgs);
         vault.org_keys = orgs
             .into_iter()
             .map(|(id, (_, k))| (id.to_owned(), k))

@@ -71,6 +71,7 @@ pub use picker::Site;
 use picker::{Inline, Picker};
 pub struct Request {
     inline: Option<Inline>,
+    page: Option<Url>,
     pub origin: String,
     pub save: Option<Save>,
     pub passkey: Option<crate::passkey::Ceremony>,
@@ -82,6 +83,7 @@ impl Request {
     pub(crate) fn example_save(password: &str) -> Self {
         Self {
             origin: "https://account.example.org".into(),
+            page: None,
             inline: None,
             save: Some(Save {
                 username: "sample@example.org".into(),
@@ -105,6 +107,7 @@ impl Request {
     pub(crate) fn example_passkey() -> Self {
         Self {
             origin: "https://login.example.org".into(),
+            page: None,
             inline: None,
             save: None,
             passkey: Some(crate::passkey::fixture()),
@@ -132,18 +135,16 @@ impl Request {
             && self.at_origin(i)
     }
     fn at_origin(&self, i: &Item) -> bool {
+        let Ok(origin) = Url::parse(&self.origin) else {
+            return false;
+        };
         i.kind == 1
+            && !i.expired
             && !i.deleted
             && !i.archived
-            && i.sites.iter().any(|(s, mode)| {
-                matches!(mode, None | Some(0 | 1))
-                    && Url::parse(s).ok().is_some_and(|u| {
-                        u.scheme() == "https"
-                            && u.username().is_empty()
-                            && u.password().is_none()
-                            && u.origin().ascii_serialization() == self.origin
-                    })
-            })
+            && i.sites
+                .iter()
+                .any(|(s, mode)| crate::item_fields::matches(s, *mode, &origin, self.page.as_ref()))
     }
     pub fn targets<'a>(&'a self, vault: &'a Vault) -> impl Iterator<Item = &'a Item> {
         vault.items.iter().filter(|i| {
@@ -235,10 +236,44 @@ fn registered(browser: &str, path: &std::path::Path) -> bool {
         .and_then(|k| k.get_value::<String, _>(""))
         .is_ok_and(|v| PathBuf::from(v) == path)
 }
+fn matches_config(mut actual: Value) -> Result<bool> {
+    let expected = config()?;
+    if actual == expected {
+        return Ok(true);
+    }
+    // Windows preserves the caller's spelling in current_exe(). Only accept
+    // case variants resolving to the same file, with all other fields intact.
+    let Some((path, exe)) = actual["path"].as_str().zip(expected["path"].as_str()) else {
+        return Ok(false);
+    };
+    if !path.eq_ignore_ascii_case(exe)
+        || PathBuf::from(path).canonicalize()? != PathBuf::from(exe).canonicalize()?
+    {
+        return Ok(false);
+    }
+    actual["path"] = expected["path"].clone();
+    Ok(actual == expected)
+}
+#[test]
+fn native_manifest_case() -> Result<()> {
+    let mut value = config()?;
+    value["path"] = json!(
+        std::env::current_exe()?
+            .to_string_lossy()
+            .to_ascii_uppercase()
+    );
+    assert!(matches_config(value.clone())?);
+    value["allowed_origins"] = json!([]);
+    assert!(!matches_config(value)?);
+    let mut other = config()?;
+    other["path"] = json!("other.exe");
+    assert!(!matches_config(other)?);
+    Ok(())
+}
 fn installed() -> Result<bool> {
     let path = manifest()?;
     Ok(BROWSERS.iter().any(|b| registered(b, &path))
-        && serde_json::from_slice::<Value>(&fs::read(path)?)? == config()?)
+        && matches_config(serde_json::from_slice(&fs::read(path)?)?)?)
 }
 pub fn configure(enable: bool) -> Result<()> {
     let path = manifest()?;
@@ -287,7 +322,7 @@ pub(crate) fn process_path(pid: u32) -> Result<PathBuf> {
     );
     Ok(PathBuf::from(String::from_utf16(&buf[..n as usize])?))
 }
-fn browser_parent() -> Result<()> {
+fn process_tree() -> Result<std::collections::HashMap<u32, u32>> {
     let h = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     ensure!(h != INVALID_HANDLE_VALUE, "snapshot");
     let h = unsafe { OwnedHandle::from_raw_handle(h) };
@@ -299,6 +334,11 @@ fn browser_parent() -> Result<()> {
         tree.insert(entry.th32ProcessID, entry.th32ParentProcessID);
         ok = unsafe { Process32NextW(h.as_raw_handle(), &mut entry) };
     }
+    Ok(tree)
+}
+pub mod terminal;
+fn browser_parent() -> Result<()> {
+    let tree = process_tree()?;
     let mut pid = std::process::id();
     for _ in 0..2 {
         pid = *tree.get(&pid).context("no parent")?;
@@ -352,7 +392,7 @@ pub fn native(arg: &str) {
         reply.as_ref().map_or(&b"{}"[..], |v| v.as_slice()),
     );
 }
-fn pipe(name: &str) -> Result<File> {
+pub(crate) fn pipe(name: &str) -> Result<File> {
     let wide = name.encode_utf16().chain([0]).collect::<Vec<_>>();
     let h = unsafe {
         CreateNamedPipeW(
@@ -378,12 +418,14 @@ fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Re
     #[serde(deny_unknown_fields)]
     struct Input {
         origin: String,
+        page: Option<String>,
         inline: Option<Inline>,
         save: Option<Save>,
         passkey: Option<crate::passkey::Ceremony>,
     }
     let Input {
         inline,
+        page,
         origin,
         passkey,
         save,
@@ -395,6 +437,20 @@ fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Re
             && origin.len() <= 128,
         "invalid origin"
     );
+    let page = page
+        .map(|s| -> Result<Url> {
+            ensure!(s.len() <= 8192, "invalid page");
+            let u = Url::parse(&s)?;
+            ensure!(
+                u.scheme() == "https"
+                    && u.origin() == url.origin()
+                    && u.username().is_empty()
+                    && u.password().is_none(),
+                "invalid page"
+            );
+            Ok(u)
+        })
+        .transpose()?;
     let (reply, rx) = mpsc::sync_channel(1);
     if let Some(s) = &save {
         ensure!(passkey.is_none(), "conflicting requests");
@@ -415,6 +471,7 @@ fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Re
     });
     tx.send(Request {
         inline,
+        page,
         origin,
         passkey,
         save,
@@ -435,6 +492,9 @@ pub struct Bridge {
     pub request: Option<Request>,
 }
 impl Bridge {
+    pub fn saving(&self) -> bool {
+        self.request.as_ref().is_some_and(|r| r.save.is_some())
+    }
     pub fn clear_picker(&mut self) {
         self.picker = Picker::default();
     }
@@ -472,6 +532,7 @@ impl Bridge {
         accept: bool,
         vault: Option<&Arc<Vault>>,
         writable: bool,
+        tray_open: bool,
     ) -> Result<Option<Request>> {
         if !self.started {
             self.start(app.waker())?;
@@ -482,7 +543,7 @@ impl Bridge {
             && r.until > Instant::now()
             && installed().unwrap_or(false)
         {
-            let ready = accept && self.request.is_none();
+            let ready = accept && self.request.is_none() && (!tray_open || r.save.is_some());
             if r.inline.is_some() {
                 // Listing and redeeming a choice must never raise the desktop window.
                 self.picker.answer(&r, vault, ready)?;
@@ -504,9 +565,12 @@ impl Bridge {
                     .reply
                     .try_send(Zeroizing::new(br#"{"pending":true}"#.to_vec()));
             }
+            let show = r.save.is_none();
             self.request = Some(r);
-            app.show_window(cpui::Window::MAIN);
-            app.focus_window(cpui::Window::MAIN);
+            if show {
+                app.show_window(cpui::Window::MAIN);
+                app.focus_window(cpui::Window::MAIN);
+            }
         }
         Ok(None)
     }
@@ -520,6 +584,7 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let req = Request {
             origin: "https://example.org".into(),
+            page: None,
             inline: None,
             save: None,
             passkey: Some(crate::passkey::fixture()),
@@ -534,6 +599,7 @@ mod tests {
     fn origins() {
         let req = Request {
             origin: "https://example.org".into(),
+            page: None,
             inline: None,
             save: None,
             passkey: None,
@@ -565,6 +631,7 @@ mod tests {
     fn save_update_and_reject_wrong_targets() -> Result<()> {
         let mut req = Request {
             origin: "https://login.example.org".into(),
+            page: None,
             inline: None,
             save: Some(Save {
                 username: "alice".into(),

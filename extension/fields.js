@@ -1,9 +1,25 @@
-// Isolated, top-level, site opt-in only. Never persist form contents.
+// Isolated top frame. Save prompts require persistent site opt-in.
 (() => {
   if (window!==top || !isSecureContext || location.protocol!=="https:" || globalThis.cwardenFields) return;
   const lifetime = new AbortController();
   const on = (node,event,fn) => node.addEventListener(event,fn,{capture:true,signal:lifetime.signal});
-  globalThis.cwardenFields=true;
+  const picker=globalThis.cwardenFields={temporary:null,open(url,persistent){
+    if (!available() || location.href!==url) return false;
+    picker.temporary=persistent?null:url;
+    const groups=[...document.forms].map(fields).filter(g=>g?.password);
+    if (groups.length!==1) return false;
+    const {name,password}=groups[0];
+    const input=document.activeElement===password?password:name||password;
+    hide();
+    input.focus();
+    show(input);
+    if (!current) return false;
+    current.open();
+    return true;
+  }};
+  function request(message){
+    return chrome.runtime.sendMessage({...message,temporary:!!picker.temporary}).catch(()=>null);
+  }
   const edited = new WeakSet();
   const available = () => !lifetime.signal.aborted && document.visibilityState==="visible" &&
     !location.username && !location.password;
@@ -34,6 +50,7 @@
 
   let lastSent=0;
   function offer(form) {
+    if(picker.temporary)return;
     const group=fields(form);
     if (!group || Date.now()-lastSent<1200) return;
     const {name,password,secrets,fresh}=group;
@@ -159,6 +176,9 @@
     }
     function failed(status){
       const messages={
+        inactive:t("請切到這個分頁，再點一次帳號欄。","Switch to this tab and click the username field again."),
+        pageChanged:t("頁面已變更，請重新載入後再試。","The page changed. Reload it and try again."),
+        siteAccess:t("請在 Cwarden 擴充功能中啟用此網站的欄位填入。","Enable inline fill for this site in the Cwarden extension."),
         locked:t("保險庫已鎖定，請先在 Cwarden 解鎖。","Unlock your vault in Cwarden first."),
         expired:t("清單已過期，請重新開啟。","List expired. Reopen to refresh."),
         busy:t("保險庫忙碌中，請稍後再試。","Vault busy. Try again shortly.")
@@ -201,7 +221,7 @@
       card.hidden=false;
       message(t("正在尋找帳號…","Finding logins…"));
       state.timer=setTimeout(collapse,30000);
-      const answer=await chrome.runtime.sendMessage({kind:"list"}).catch(()=>null);
+      const answer=await request({kind:"list"});
       if(seq!==epoch || !valid())return;
       if(answer?.status!=="ok")return failed(answer?.status);
       choices=answer.rows;
@@ -213,7 +233,7 @@
       const oldName=name?.value,seq=++epoch;
       pending=true;clearTimeout(state.timer);
       message(entry?t("正在填入…","Filling…"):t("請在桌面選擇帳號","Choose a login in Cwarden"));
-      const answer=await chrome.runtime.sendMessage(entry?{kind:"pick",token:entry.token}:{kind:"fill"}).catch(()=>null);
+      const answer=await request(entry?{kind:"pick",token:entry.token}:{kind:"fill"});
       pending=false;
       if(seq!==epoch||!valid()||oldName!==name?.value)return;
       if(!answer?.password){
@@ -238,7 +258,7 @@
     state.resume=async()=>{
       if(!choices.length || card.hidden || pending || !valid() || document.activeElement!==input)return;
       const seq=epoch,oldName=name?.value,oldPassword=password.value;
-      const answer=await chrome.runtime.sendMessage({kind:"resume",token:choices[0].token}).catch(()=>null);
+      const answer=await request({kind:"resume",token:choices[0].token});
       if(!answer?.password || seq!==epoch || !valid() || !document.hasFocus() || document.activeElement!==input ||
           oldName!==name?.value || oldPassword!==password.value)return;
       apply(answer,seq);

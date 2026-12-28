@@ -7,17 +7,27 @@ mod breach;
 mod bridge;
 mod cache;
 mod chrome;
+mod cloud_ui;
 mod desktop;
+mod developer;
+mod frame;
 mod fuzzy;
 mod generate;
+mod graphite;
 mod health;
 mod hello;
 mod hotkeys;
+mod item_fields;
+mod item_menu;
 mod lang;
 mod local;
+mod lock_view;
 mod palette;
 mod passkey;
+mod recent;
 mod review;
+mod settings;
+mod sidebar;
 mod tools;
 mod tray;
 mod v2;
@@ -40,7 +50,7 @@ use uuid::Uuid;
 use vault::{Item, Vault};
 use zeroize::{Zeroize, Zeroizing};
 
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq, Hash)]
 enum Page {
     #[default]
     All,
@@ -51,10 +61,10 @@ enum Page {
     Passkeys,
     Audit,
     Generator,
-    Integrations,
     Trash,
     Archive,
     Folder(String),
+    Branch(String),
     Shared,
     Personal,
 }
@@ -83,10 +93,12 @@ impl Page {
 }
 #[derive(Default)]
 struct Browser {
+    unlock_options: bool,
     page: Page,
     audit: health::Filter,
     scan: breach::Scan,
     review: Option<review::Review>,
+    cloud: Option<Box<cloud_ui::Panel>>,
     reveal_selection: bool,
     search: String,
     selected: Option<Uuid>,
@@ -96,7 +108,9 @@ struct Browser {
     forget: Option<usize>,
     file_prompt: Option<attachments::Prompt>,
     draft: Option<Box<Item>>,
-    folder: Option<String>,
+    editor_focus: Option<view::EditorFocus>,
+    folder: Option<sidebar::FolderForm>,
+    focus_search: bool,
     generator: Generator,
     generated: Vec<Zeroizing<String>>,
 }
@@ -133,6 +147,9 @@ impl Browser {
         self.ranked(v).into_iter().map(|(_, i)| i).collect()
     }
     fn ranked<'a>(&self, v: &'a Vault) -> Vec<(u32, &'a Item)> {
+        self.rank_items(v, true)
+    }
+    fn rank_items<'a>(&self, v: &'a Vault, hash_folder: bool) -> Vec<(u32, &'a Item)> {
         let query = self.search.trim();
         let mut quoted = false;
         let words = query
@@ -148,7 +165,16 @@ impl Browser {
         let mut list = Vec::new();
         let date = health::today();
         for item in v.items.iter().filter(|i| {
-            if self.page == Page::Audit {
+            if let Page::Branch(prefix) = &self.page {
+                !i.archived
+                    && !i.deleted
+                    && v.folders.iter().any(|(id, path)| {
+                        id == &i.folder
+                            && path
+                                .strip_prefix(prefix)
+                                .is_some_and(|p| p.starts_with('/'))
+                    })
+            } else if self.page == Page::Audit {
                 self.audit.matches(i, date)
             } else {
                 self.page.accepts(i)
@@ -188,7 +214,7 @@ impl Browser {
                             _ => !target.is_empty() && item.org.to_lowercase().contains(target),
                         }
                     }
-                    _ if word.starts_with('#') || word.starts_with("folder:") => {
+                    _ if (hash_folder && word.starts_with('#')) || word.starts_with("folder:") => {
                         let target = word.strip_prefix('#').unwrap_or_else(|| &word[7..]);
                         if target.is_empty()
                             || !v
@@ -304,6 +330,11 @@ struct Connection {
 }
 type Job = anyhow::Result<(Connection, Option<Uuid>)>;
 struct Cwarden {
+    dev: developer::Developer,
+    settings_tab: settings::Pane,
+    recent: recent::Recent,
+    backdrop: lock_view::Backdrop,
+    corners: [frame::Corners; 4],
     desktop: desktop::Desktop,
     palette: Option<palette::Palette>,
     ticker: Option<Arc<()>>,
@@ -336,11 +367,17 @@ struct Cwarden {
     last: Instant,
     clipboard: Clip,
     locked: bool,
+    timed_out: bool,
     epoch: u64,
 }
 impl Cwarden {
     fn new() -> Self {
         Self {
+            settings_tab: Default::default(),
+            dev: Default::default(),
+            recent: Default::default(),
+            backdrop: Default::default(),
+            corners: Default::default(),
             tabs: vec![],
             desktop: Default::default(),
             palette: None,
@@ -373,10 +410,20 @@ impl Cwarden {
             last: Instant::now(),
             clipboard: Clip::default(),
             locked: false,
+            timed_out: false,
             epoch: 0,
         }
     }
+    fn lock_if_expired(&mut self) -> bool {
+        if self.connection.is_none() || self.last.elapsed() < self.desktop.time.idle() {
+            return false;
+        }
+        self.lock();
+        self.timed_out = true;
+        true
+    }
     fn lock(&mut self) {
+        self.dev.clear();
         self.palette = None;
         self.bridge.clear_picker();
         self.clipboard.clear(true);
@@ -426,13 +473,13 @@ impl Cwarden {
         self.ticket = None;
         if self.server == 4 {
             let form = self.local.clone();
-            if let Ok(path) = self.local.path.canonicalize()
-                && self
-                    .tabs
-                    .iter()
-                    .any(|t| t.server == 4 && t.local.path.canonicalize().is_ok_and(|p| p == path))
+            if !form.create
+                && let Some(index) = self.other_keepass(&form.path)
+                && self.tabs[index - usize::from(index > self.index)]
+                    .connection
+                    .is_some()
             {
-                self.error = crate::lang::tr("這個保險庫已在其他分頁開啟").into();
+                self.switch(index);
                 return;
             }
             let pass = Zeroizing::new(std::mem::take(&mut self.password));
@@ -460,7 +507,7 @@ impl Cwarden {
                 && (t.server != 1 || self.custom.trim() == t.custom.trim())
                 && (t.locked || t.connection.is_some())
         }) {
-            self.error = crate::lang::tr("這個帳號已在其他分頁開啟").into();
+            self.error = crate::lang::tr("這個帳號已開啟").into();
             return;
         }
         let server = self.address();
@@ -491,6 +538,10 @@ impl Cwarden {
         self.watch.probe = None;
         self.watch.keep_draft = matches!(change, Change::RefreshDraft(..));
         self.notice = match &change {
+            Change::Cloud(op) if matches!(op.as_ref(), api::cloud::Operation::Import(_)) => {
+                Some(crate::lang::tr("匯入完成"))
+            }
+            Change::Cloud(_) => Some(crate::lang::tr("已更新 Bitwarden")),
             Change::Clean(..) => Some(crate::lang::tr("已將選取的副本移至垃圾桶")),
             Change::Files(_, attachments::Operation::Export(..)) => {
                 Some(crate::lang::tr("已匯出未加密的附件"))
@@ -602,7 +653,9 @@ impl Cwarden {
         match result {
             Ok((mut c, id)) => {
                 self.watch.reset();
-                if self.connection.is_some() {
+                if self.tray_saving() {
+                    self.notice = None;
+                } else if self.connection.is_some() {
                     ui.toast(if let Some(notice) = self.notice.take() {
                         notice
                     } else if c.vault.local {
@@ -613,10 +666,27 @@ impl Cwarden {
                     .success();
                 }
                 self.locked = false;
+                self.timed_out = false;
                 if let Backend::Local(s) = c.session.as_ref() {
+                    // Only retire stale unlock forms after successful authentication.
+                    if self.connection.is_none() {
+                        for i in (0..self.tabs.len()).rev() {
+                            let t = &self.tabs[i];
+                            if t.server == 4
+                                && t.connection.is_none()
+                                && t.local.matches_file(&s.form.path)
+                            {
+                                self.tabs.remove(i);
+                                self.index -= usize::from(i < self.index);
+                            }
+                        }
+                    }
                     self.local = s.form.clone();
                     self.email = self.local.label();
                     self.server = 4;
+                }
+                if self.connection.is_none() {
+                    self.remember_current(true);
                 }
                 if matches!(&self.browser.page,Page::Folder(id) if !c.vault.folders.iter().any(|(key,_)|key==id))
                 {
@@ -645,6 +715,7 @@ impl Cwarden {
                 } else {
                     None
                 };
+                self.browser.cloud = self.browser.cloud.take().and_then(|p| p.after());
                 self.browser.review = None;
                 self.connection = Some(c);
                 self.browser.file_prompt = None;
@@ -672,6 +743,19 @@ impl Cwarden {
                 self.epoch += 1;
             }
             Err(e) => {
+                if e.is::<attachments::PartialSave>() {
+                    // Never retry a successful create as a second new item.
+                    self.browser.draft = None;
+                }
+                if let Some(challenge) = e.downcast_ref::<api::Challenge>()
+                    && matches!(
+                        challenge,
+                        api::Challenge::Device | api::Challenge::Authenticator
+                    )
+                {
+                    self.device_code = matches!(challenge, api::Challenge::Device);
+                    self.browser.unlock_options = self.locked;
+                }
                 if automatic {
                     self.watch.issue = e.to_string();
                     self.watch.stale = true;
@@ -684,8 +768,16 @@ impl Cwarden {
 }
 impl App for Cwarden {
     fn close_requested(&mut self, window: cpui::Window) -> bool {
+        if window == developer::approval::window() {
+            self.dev.cancel();
+            return true;
+        }
+        if window == settings::window() {
+            self.dev.clear_form();
+            return true;
+        }
         if window == palette::window() {
-            self.palette = None;
+            self.dismiss_palette();
             return true;
         }
         !self.desktop.defer_close()
@@ -697,20 +789,46 @@ impl App for Cwarden {
         }
         self.desktop_events(app);
         self.tick(app);
+        self.developer_events(app);
+        let tray_open = self.tray_open();
+        if (!self.dev.busy() || (tray_open && self.dev.ssh_pending()))
+            && app.windows().contains(&developer::approval::window())
+        {
+            app.close_window(developer::approval::window());
+        } else if self.dev.ssh_pending()
+            && !tray_open
+            && !app.windows().contains(&developer::approval::window())
+        {
+            self.present_approval(app);
+        }
+        if self.connection.is_none() && app.windows().contains(&settings::window()) {
+            app.close_window(settings::window());
+        }
         if !self.floating() && app.windows().contains(&palette::window()) {
             app.close_window(palette::window());
         }
-        let accept = self
-            .connection
-            .as_ref()
-            .is_some_and(|c| c.vault.local || !c.session.offline())
+        if self.bridge.saving()
+            && self
+                .bridge
+                .request
+                .as_ref()
+                .is_some_and(|r| Instant::now() >= r.until)
+        {
+            self.bridge.request = None;
+        }
+        let saving = self.bridge.saving();
+        let accept = !self.dev.busy()
+            && self
+                .connection
+                .as_ref()
+                .is_some_and(|c| c.vault.local || !c.session.offline())
             && self.pending.is_none()
             && self.enrolling.is_none()
             && !self.browser.editing()
             && !self.watch.stale
             && !self.watch.checking
             && !self.tab_list
-            && self.palette.is_none()
+            && (self.palette.is_none() || self.tray_idle())
             && self.last.elapsed() < self.desktop.time.idle();
         match self.bridge.update(
             app,
@@ -719,14 +837,22 @@ impl App for Cwarden {
             self.connection
                 .as_ref()
                 .is_some_and(|c| !c.session.offline()),
+            tray_open,
         ) {
             Ok(Some(request)) => {
                 self.open_palette();
                 if let Some(panel) = self.palette.as_mut() {
                     panel.context = Some(palette::Context::Request(Box::new(request)));
                     panel.fill_only = true;
-                    panel.floating = true;
                     app.open_window(palette::window(), palette::options(self.logo.clone()));
+                }
+            }
+            Ok(None) if !saving && self.bridge.saving() && !tray_open => {
+                if let Some(tray) = &self.desktop.tray {
+                    self.open_tray(app, tray.anchor(), None);
+                } else {
+                    app.show_window(cpui::Window::MAIN);
+                    app.focus_window(cpui::Window::MAIN);
                 }
             }
             Ok(None) => {}
@@ -734,7 +860,18 @@ impl App for Cwarden {
         }
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.window() == developer::approval::window() {
+            self.corners[3].sync(ui, 16);
+            self.approval_ui(ui);
+            return;
+        }
+        if ui.window() == settings::window() {
+            self.corners[2].sync(ui, 0);
+            self.settings_ui(ui);
+            return;
+        }
         if ui.window() == palette::window() {
+            self.corners[1].sync(ui, frame::RADIUS);
             self.floating_ui(ui);
             return;
         }
@@ -756,10 +893,8 @@ impl App for Cwarden {
         {
             self.lock();
         }
-        if self.connection.is_some() {
-            if self.last.elapsed() >= self.desktop.time.idle()
-                || ui.shortcut_pressed(Shortcut::command('l'))
-            {
+        if self.connection.is_some() && !self.lock_if_expired() {
+            if ui.shortcut_pressed(Shortcut::command('l')) {
                 self.lock();
             } else {
                 let input = ui.input();
@@ -774,11 +909,7 @@ impl App for Cwarden {
             }
         }
         if ui.shortcut_pressed(Shortcut::command('k')) {
-            if self.palette.is_some() {
-                self.palette = None;
-            } else {
-                self.open_palette();
-            }
+            self.toggle_palette(ui);
         }
         if self.desktop.tray.is_some() && self.idle() && ui.shortcut_pressed(Shortcut::command('h'))
         {
@@ -787,15 +918,32 @@ impl App for Cwarden {
             self.clipboard.clear(true);
             ui.hide_window();
         }
+        if ui.shortcut_pressed(Shortcut::command(',')) && self.can_switch() {
+            self.open_settings(ui);
+        }
         self.watch_file(ui);
         ui.set_title(self.title());
-        ui.column().fill().gap(0).children(|ui| {
+        let glass = self.locked && self.connection.is_none() && !self.tab_list;
+        let background = self.backdrop.background(ui, glass);
+        self.corners[0].sync(ui, frame::RADIUS);
+        // Windows leaves layered windows square. Shape the alpha of the outer
+        // surface itself, keeping every edge filled when maximized.
+        let maximized = ui.window_maximized();
+        let edge = if ui.theme().is_dark() {
+            Color::hex(0xffffff).alpha(0.18)
+        } else {
+            Color::hex(0x15151a).alpha(0.22)
+        };
+        let frame = ui.column().fill().bg(background);
+        let frame = if maximized {
+            frame
+        } else {
+            frame.rounded(frame::RADIUS).border(1, edge)
+        };
+        frame.gap(0).children(|ui| {
             self.titlebar(ui);
+            let mut workspace = false;
             ui.key(self.epoch, |ui| {
-                if self.palette.is_some() && !self.floating() {
-                    self.command_menu(ui);
-                    return;
-                }
                 if self.tab_list {
                     self.tab_picker(ui);
                     return;
@@ -823,13 +971,14 @@ impl App for Cwarden {
                             }
                         }
                     } else {
+                        workspace = true;
                         self.workspace(ui, &vault);
                     }
                 } else {
                     self.signin(ui);
                 }
             });
-            self.statusline(ui);
+            self.statusline(ui, workspace);
         });
         if self.pending.is_some() || self.enrolling.is_some() {
             ui.request_repaint_after(Duration::from_millis(40));
@@ -862,12 +1011,12 @@ fn theme(dark: bool) -> Theme {
         .with_font_size(14);
     let colors = if dark {
         [
-            0x15171b, 0x1c1f24, 0x26292e, 0x303338, 0xd7dae0, 0x989fab, 0x80b4ef, 0x303338,
-            0xe48a85, 0xd6b37d, 0x85bbab,
+            0x1b1b20, 0x26262b, 0x303035, 0x38383d, 0xf3f3f5, 0xaaaab4, 0xbdbdc6, 0x424247,
+            0xe06c68, 0xe0a458, 0x59c682,
         ]
     } else {
         [
-            0xe8e9eb, 0xfafbfc, 0xeff0f2, 0xdadce0, 0x26292d, 0x5f6570, 0x345e93, 0xe1e5eb,
+            0xf1f2f6, 0xfafbfc, 0xeff0f2, 0xdadce0, 0x26292d, 0x5f6570, 0x345e93, 0xe1e5eb,
             0xc2373a, 0x9a6200, 0x16805f,
         ]
     };
@@ -884,6 +1033,9 @@ fn theme(dark: bool) -> Theme {
         t.warning,
         t.success,
     ] = colors.map(Color::hex);
+    if dark {
+        t.selection = Color::hex(0xffffff).alpha(0.12);
+    }
     t.secondary = t.muted;
     t.secondary_foreground = t.foreground;
     t.accent_foreground = Color::hex(0xffffff);
@@ -897,6 +1049,15 @@ fn main() -> Result<(), cpui::Error> {
         return Ok(());
     }
     let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|s| s == "--read") {
+        if let Err(e) =
+            bridge::terminal::client(args.get(2).and_then(|s| s.to_str()).unwrap_or_default())
+        {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.get(1).is_some_and(|s| s == "--cli") {
         let command = args.get(2).and_then(|s| s.to_str()).unwrap_or_default();
         match bridge::control::client(command) {
@@ -919,17 +1080,16 @@ fn main() -> Result<(), cpui::Error> {
         return Ok(());
     }
     let mut app = Cwarden::new();
-    app.desktop.init();
-    app.clipboard.seconds = app.desktop.time.seconds;
-    if let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from)
-        && path
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("kdbx"))
-    {
-        app.local.path = path;
-        app.server = 4;
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        app.dev.init(std::path::PathBuf::from(&dir).join("Cwarden"));
+        app.recent = recent::Recent::open(std::path::PathBuf::from(dir).join("Cwarden/recent.dat"));
     }
+    app.desktop.init();
+    app.settings_tab = settings::load_pane();
+    app.clipboard.seconds = app.desktop.time.seconds;
+    app.restore_destination(args.get(1).map(std::path::PathBuf::from));
     let options = Options::new("Cwarden")
+        .transparent(true)
         .decorations(false)
         .size(1190, 800)
         .min_size(960, 640)
@@ -947,6 +1107,17 @@ fn main() -> Result<(), cpui::Error> {
 mod tests {
     use super::*;
     use cpui_test::{Harness, Role, Setup};
+    fn palette_window(h: &mut Harness<Cwarden>) {
+        assert!(h.app.floating());
+        h.ctx
+            .set_windows(palette::window(), &[cpui::Window::MAIN, palette::window()]);
+        h.resize(614, 382);
+    }
+    fn primary(h: &mut Harness<Cwarden>) {
+        h.ctx.set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN]);
+        h.resize(1190, 800);
+        h.frame();
+    }
     fn screen(dark: bool) -> Harness<Cwarden> {
         Harness::with(
             Setup::new()
@@ -975,7 +1146,14 @@ mod tests {
     fn shortcuts_before_login() {
         let mut h = screen(true);
         h.frame();
-        h.shortcut(Shortcut::command('k'));
+        let result = h.shortcut(Shortcut::command('k'));
+        assert!(
+            result
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == palette::window())
+        );
+        palette_window(&mut h);
         h.frame();
         h.frame();
         h.type_text("快捷鍵");
@@ -988,6 +1166,120 @@ mod tests {
         h.key(cpui::Key::Escape);
         h.frame();
         assert!(h.app.palette.is_none());
+    }
+    #[test]
+    #[ignore = "changes process locale, run with --test-threads=1"]
+    fn expanded_unlock_options() -> anyhow::Result<()> {
+        lang::set(true);
+        let mut h = screen(true);
+        h.app.server = 1;
+        h.app.locked = true;
+        h.app.custom = format!("https://vault.example.test/{}", Uuid::new_v4());
+        h.app.email = "sample@example.test".into();
+        let file = cache::path(h.app.address(), &h.app.email).unwrap();
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        std::fs::File::create_new(&file)?;
+        let _cleanup = tempfile::TempPath::try_from_path(&file)?;
+        h.frame();
+        h.app.password = "fixture-only".into();
+        h.click(Role::Button, "More unlock options");
+        h.frame();
+        h.get(Role::Button, "Open offline (read-only)");
+        snapshot(&h, "unlock-options");
+        h.click(Role::Button, "Vault actions");
+        h.frame();
+        h.click(Role::MenuItem, "Delete local offline copy");
+        h.frame();
+        h.click(Role::Button, "Cancel");
+        h.frame();
+        assert!(file.exists());
+        h.click(Role::Button, "Back");
+        h.frame();
+        assert!(!h.app.browser.unlock_options && h.app.password == "fixture-only");
+        lang::set(false);
+        h.resize(960, 640);
+        h.frame();
+        h.click(Role::Button, "更多解鎖選項");
+        h.frame();
+        snapshot(&h, "unlock-options-zh");
+        Ok(())
+    }
+    #[test]
+    fn recent_accounts_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.dat");
+        let mut app = Cwarden::new();
+        app.recent = recent::Recent::open(path.clone());
+        app.server = 4;
+        app.local.path = dir.path().join("Personal.kdbx");
+        app.local.keyfile = dir.path().join("private.key");
+        app.remember_current(true);
+        app.server = 1;
+        app.email = "sample@example.test".into();
+        app.custom = "https://vault.example.test/".into();
+        app.remember_current(true);
+        app.remember_current(true);
+        drop(app);
+        let saved = std::fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&saved).contains("example.test"));
+        let mut restart = screen(true);
+        restart.app.recent = recent::Recent::open(path.clone());
+        restart.app.restore_destination(None);
+        restart.frame();
+        assert!(
+            restart.app.locked && restart.app.connection.is_none() && restart.app.ticket.is_none()
+        );
+        assert_eq!(restart.app.email, "sample@example.test");
+        assert_eq!(restart.app.address(), "https://vault.example.test");
+        restart.get(Role::Button, "重新登入");
+        snapshot(&restart, "startup-locked");
+        restart.click(Role::Button, "切換帳戶");
+        restart.frame();
+        snapshot(&restart, "startup-picker");
+        restart.click(
+            Role::Button,
+            format!("Personal.kdbx · {}", dir.path().display()).as_str(),
+        );
+        restart.frame();
+        assert!(restart.app.locked && restart.app.server == 4 && restart.app.tabs.len() == 1);
+        restart.click(Role::Button, "更多解鎖選項");
+        restart.frame();
+        restart.get(Role::Button, "金鑰檔（選填）");
+        let mut explicit = Cwarden::new();
+        explicit.recent = recent::Recent::open(path.clone());
+        explicit.restore_destination(Some(dir.path().join("Other.kdbx")));
+        assert_eq!(explicit.local.label(), "Other.kdbx");
+        assert!(explicit.locked && explicit.email == "Other.kdbx");
+        let mut h = screen(true);
+        h.app.recent = recent::Recent::open(path.clone());
+        h.app.password = "previous".into();
+        h.app.code = "123".into();
+        h.frame();
+        snapshot(&h, "source-picker");
+        h.click(Role::Button, "sample@example.test · vault.example.test");
+        h.frame();
+        assert_eq!(h.app.email, "sample@example.test");
+        assert_eq!(h.app.address(), "https://vault.example.test");
+        assert!(h.app.password.is_empty() && h.app.code.is_empty());
+        snapshot(&h, "recent-accounts");
+        h.resize(960, 640);
+        h.frame();
+        snapshot(&h, "recent-compact");
+        assert!(h.app.locked);
+        h.app.sign_out_current();
+        h.app.recent = recent::Recent::open(path);
+        h.frame();
+        h.click(
+            Role::Button,
+            format!("Personal.kdbx · {}", dir.path().display()).as_str(),
+        );
+        h.frame();
+        assert_eq!(h.app.local.path, dir.path().join("Personal.kdbx"));
+        assert!(h.app.local.keyfile.as_os_str().is_empty());
+        assert!(h.app.locked);
+        h.app.sign_out_current();
+        h.app.restore_destination(None);
+        assert!(!h.app.locked);
     }
     #[test]
     fn sign_in() {
@@ -1025,13 +1317,20 @@ mod tests {
         h.shortcut(Shortcut::command('n'));
         h.frame();
         h.app.browser.draft.as_mut().unwrap().name = "Example".into();
-        h.shortcut(Shortcut::command('k'));
+        let result = h.shortcut(Shortcut::command('k'));
+        assert!(
+            result
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == palette::window())
+        );
+        palette_window(&mut h);
         h.frame();
         assert!(h.app.palette.is_some());
         h.key(cpui::Key::Escape);
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "Example");
-        h.frame();
+        primary(&mut h);
         h.click(Role::Button, "儲存");
         wait(&mut h);
         assert_eq!(
@@ -1041,11 +1340,132 @@ mod tests {
         h.shortcut(Shortcut::command('l'));
         h.frame();
         assert!(h.app.connection.is_none() && !h.app.local.create);
+        h.resize(960, 640);
+        h.frame();
+        snapshot(&h, "locked-keepass");
         h.app.password = "test fixture".into();
         h.frame();
         h.click(Role::Button, "開啟 KeePass");
         wait(&mut h);
         assert_eq!(h.app.connection.as_ref().unwrap().vault.items.len(), 1);
+    }
+    #[test]
+    fn bottom_frame_at_windows_scale() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (store, vault) = local::Form {
+            path: dir.path().join("Frame.kdbx"),
+            create: true,
+            write: true,
+            ..Default::default()
+        }
+        .open(Zeroizing::new("fixture".into()))?;
+        let session = Arc::new(Backend::Local(store));
+        let vault = Arc::new(vault);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut h = Harness::with(
+                Setup::new().size(1190, 800).scale(scale).theme(theme(true)),
+                Cwarden::new(),
+            );
+            h.app.connection = Some(Connection {
+                session: session.clone(),
+                vault: vault.clone(),
+                sync: Default::default(),
+            });
+            for collapsed in [false, true] {
+                h.app.collapsed = collapsed;
+                h.frame();
+                let img = h.snapshot();
+                let w = img.width as usize;
+                let bottom = &img.pixels[img.pixels.len() - w..];
+                assert_ne!(bottom[w / 2], img.pixels[img.pixels.len() - w * 3 + w / 2]);
+                assert!(
+                    bottom[32..w - 32].iter().all(|p| *p == bottom[32]),
+                    "scale {scale}, collapsed {collapsed}"
+                );
+                assert_eq!(bottom[0], bottom[w - 1]);
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn create_from_palette_and_empty_search() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut h = screen(true);
+        let path = dir.path().join("Palette.kdbx");
+        let (store, vault) = local::Form {
+            path: path.clone(),
+            create: true,
+            write: true,
+            ..Default::default()
+        }
+        .open(Zeroizing::new("example".into()))?;
+        h.app.server = 4;
+        h.app.email = store.form.label();
+        h.app.local = store.form.clone();
+        h.app.connection = Some(Connection {
+            session: Arc::new(Backend::Local(store)),
+            vault: Arc::new(vault),
+            sync: Default::default(),
+        });
+        let original = std::fs::read(&path)?;
+        h.frame();
+        let run = |h: &mut Harness<Cwarden>, query: &str| {
+            h.shortcut(Shortcut::command('k'));
+            palette_window(h);
+            h.frame();
+            h.frame();
+            h.type_text(query);
+            h.frame();
+            h.key(cpui::Key::Enter);
+            h.frame();
+            assert!(!h.app.floating());
+            primary(h);
+        };
+        run(
+            &mut h,
+            "https://www.example.test:8443/login?code=discard#private",
+        );
+        let draft = h.app.browser.draft.as_ref().unwrap();
+        assert_eq!(draft.kind, 1);
+        assert_eq!(draft.name, "example.test");
+        assert_eq!(
+            draft.editor_rows.as_ref().unwrap().websites[0].text,
+            "https://www.example.test:8443"
+        );
+        h.click(Role::Button, "取消");
+        h.frame();
+        run(&mut h, "> 新增安全筆記");
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().kind, 2);
+        h.click(Role::Button, "取消");
+        h.frame();
+        h.app.browser.page = Page::Favorites;
+        h.app.browser.search = "Office account".into();
+        h.frame();
+        h.frame();
+        h.click(Role::Button, "新增登入資料");
+        h.frame();
+        let draft = h.app.browser.draft.as_ref().unwrap();
+        assert!(draft.favorite && draft.get("uri").is_empty());
+        assert_eq!(draft.name, "Office account");
+        assert!(original == std::fs::read(&path)?);
+        h.click(Role::Button, "取消");
+        h.frame();
+        run(&mut h, "www.example.test/login?discard=1");
+        h.click(Role::Button, "儲存");
+        for _ in 0..300 {
+            h.frame();
+            if h.app.pending.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(h.app.browser.draft.is_none(), "{}", h.app.error);
+        let (_, saved) = h.app.local.clone().open(Zeroizing::new("example".into()))?;
+        assert_eq!(saved.items.len(), 1);
+        assert_eq!(saved.items[0].name, "example.test");
+        assert_eq!(saved.items[0].get("uri"), "https://www.example.test");
+        assert!(saved.items[0].favorite);
+        Ok(())
     }
     #[test]
     fn audit_from_palette_and_related_logins() -> anyhow::Result<()> {
@@ -1088,7 +1508,14 @@ mod tests {
             sync: Default::default(),
         });
         h.frame();
-        h.shortcut(Shortcut::command('k'));
+        let result = h.shortcut(Shortcut::command('k'));
+        assert!(
+            result
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == palette::window())
+        );
+        palette_window(&mut h);
         h.frame();
         h.frame();
         h.type_text("重複登入項目");
@@ -1096,6 +1523,7 @@ mod tests {
         h.key(cpui::Key::Enter);
         h.frame();
         h.frame();
+        primary(&mut h);
         assert!(h.app.browser.audit == Filter::Duplicate);
         assert!(h.app.browser.search.is_empty());
         h.get(Role::Button, "查看重複項目");
@@ -1251,6 +1679,7 @@ mod tests {
         let panel = h.app.palette.as_mut().unwrap();
         panel.context = Some(palette::Context::Request(Box::new(req)));
         panel.fill_only = true;
+        palette_window(&mut h);
         let selected = h.app.browser.selected;
         h.frame();
         h.frame();
@@ -1261,6 +1690,53 @@ mod tests {
         assert_eq!(h.app.browser.selected, selected);
         let response: serde_json::Value = serde_json::from_slice(&rx.try_recv()?)?;
         assert_eq!(response["password"], "fixture-2");
+        Ok(())
+    }
+    #[test]
+    fn keepass_reopen_reuses_locked_and_live_tabs() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("QA.kdbx");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/external.kdbx"))?;
+        let mut h = screen(true);
+        h.app.recent = recent::Recent::open(dir.path().join("recent.dat"));
+        h.app.restore_destination(Some(path.clone()));
+        h.app.remember_current(true);
+        h.app.restore_destination(None);
+        h.app.password = "partial".into();
+        assert!(h.app.open_keepass(path.canonicalize()?));
+        assert_eq!(h.app.password, "partial");
+        assert!(h.app.locked && h.app.tabs.is_empty());
+        assert!(h.app.open_keepass(dir.path().join("Other.kdbx")));
+        assert!(h.app.open_keepass(path.clone()));
+        assert_eq!((h.app.index, h.app.tabs.len()), (0, 1));
+        // Reproduce the old CLI adding a second, unfinished form.
+        h.app.new_tab();
+        h.app.local.path = path.clone();
+        h.app.switch(0);
+        for password in ["incorrect", "test-interop"] {
+            h.app.password = password.into();
+            h.app.login(false);
+            assert!(h.app.pending.is_some());
+            for _ in 0..300 {
+                h.frame();
+                if h.app.pending.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert!(h.app.pending.is_none());
+            if password == "incorrect" {
+                assert!(h.app.locked && h.app.connection.is_none());
+                assert_eq!(h.app.tabs.len(), 2);
+            }
+        }
+        assert!(h.app.connection.is_some(), "{}", h.app.error);
+        assert_eq!(h.app.tabs.len(), 1);
+        assert_eq!(h.app.tabs[0].local.label(), "Other.kdbx");
+        h.app.switch(1);
+        assert!(h.app.open_keepass(path));
+        assert!(h.app.connection.is_some() && h.app.index == 0);
+        assert_eq!(h.app.tabs.len(), 1);
         Ok(())
     }
     #[test]
@@ -1305,7 +1781,26 @@ mod tests {
         wait(&mut h);
         assert_eq!(h.app.email, "Work.kdbx");
         assert!(h.app.browser.search.is_empty());
-        h.shortcut(Shortcut::command('k'));
+        let status =
+            |app: &Cwarden| serde_json::from_str::<serde_json::Value>(&app.status(true)).unwrap();
+        assert_eq!(status(&h.app)["unlocked_tabs"], 2);
+        let original = h.app.last;
+        h.app.last = Instant::now() - h.app.desktop.time.idle();
+        let expired = status(&h.app);
+        assert_eq!(expired["unlocked"], false);
+        assert_eq!(expired["unlocked_tabs"], 1);
+        assert!(expired["locks_in_seconds"].is_null());
+        h.app.last = original;
+        assert_eq!(status(&h.app)["unlocked"], true);
+        assert_eq!(h.app.last, original);
+        let result = h.shortcut(Shortcut::command('k'));
+        assert!(
+            result
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == palette::window())
+        );
+        palette_window(&mut h);
         h.frame();
         h.frame();
         h.type_text("has:attachment");
@@ -1315,11 +1810,40 @@ mod tests {
         h.key(cpui::Key::Enter);
         h.frame();
         assert_eq!(h.app.email, "Personal.kdbx");
+        primary(&mut h);
         h.app.browser.search = "Exam".into();
         h.app.switch(1);
         h.frame();
         assert_eq!(h.app.email, "Work.kdbx");
         snapshot(&h, "attachments");
+        h.resize(1190, 1000);
+        h.frame();
+        h.click(Role::Button, "編輯");
+        h.frame();
+        h.click(Role::Button, "附件操作");
+        h.frame();
+        h.click(Role::MenuItem, "重新命名附件");
+        h.frame();
+        h.type_text("2");
+        h.frame();
+        let renamed = h.app.browser.draft.as_ref().unwrap().staged_files[0]
+            .name
+            .clone();
+        assert_ne!(renamed, "sample.txt");
+        h.click(Role::Button, "確認");
+        h.frame();
+        assert_eq!(
+            h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
+            renamed
+        );
+        h.click(Role::Button, "復原附件變更");
+        h.frame();
+        assert_eq!(
+            h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
+            "sample.txt"
+        );
+        h.click(Role::Button, "取消");
+        h.frame();
         h.resize(960, 640);
         h.frame();
         snapshot(&h, "compact-files");
@@ -1359,6 +1883,9 @@ mod tests {
         }
         assert!(h.app.tabs[0].watch.stale);
         h.frame();
+        h.click_at((103., 772.));
+        h.frame();
+        snapshot(&h, "account-switcher");
         h.click(Role::Button, "● Personal.kdbx");
         wait(&mut h);
         assert!(
@@ -1425,7 +1952,10 @@ mod tests {
                 .iter()
                 .any(|f| f.1 == "external")
         );
-        h.app.lock();
+        h.app.last = Instant::now() - h.app.desktop.time.idle();
+        assert!(h.app.lock_if_expired());
+        assert_eq!(status(&h.app)["idle_locked"], true);
+        assert_eq!(status(&h.app)["unlocked_tabs"], 0);
         h.frame();
         assert!(
             h.app
@@ -1549,7 +2079,205 @@ mod tests {
         assert!(h.app.connection.is_some(), "{}", h.app.error);
         h.frame();
         snapshot(&h, "vault");
-        h.shortcut(Shortcut::command('k'));
+        h.click(Role::Button, "新增項目");
+        h.frame();
+        snapshot(&h, "new-menu");
+        h.click(Role::MenuItem, "新增安全筆記");
+        h.frame();
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().kind, 2);
+        snapshot(&h, "add-note");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Receipt.txt");
+        std::fs::write(&path, "Test").unwrap();
+        h.hover(Role::Button, "新增附件");
+        h.ctx.input.dropped.push(path.clone());
+        h.frame();
+        h.frame();
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().staged_files.len(), 1);
+        h.click(Role::Button, "附件操作");
+        h.frame();
+        h.click(Role::MenuItem, "重新命名附件");
+        h.frame();
+        h.type_text("2");
+        h.frame();
+        assert_ne!(
+            h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
+            "Receipt.txt"
+        );
+        h.key(cpui::Key::Escape);
+        h.frame();
+        assert_eq!(
+            h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
+            "Receipt.txt"
+        );
+        h.click(Role::Button, "附件操作");
+        h.frame();
+        let dialog = h.click(Role::MenuItem, "替換附件").file_dialog.unwrap();
+        let replacement = dir.path().join("Invoice.txt");
+        std::fs::write(&replacement, "Changed").unwrap();
+        h.ctx.input.file_dialog = Some((dialog.0, vec![replacement]));
+        h.frame();
+        h.frame();
+        snapshot(&h, "add-attachment");
+        assert_eq!(
+            h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
+            "Invoice.txt"
+        );
+        h.click(Role::Button, "附件操作");
+        h.frame();
+        snapshot(&h, "attachment-menu");
+        h.click(Role::MenuItem, "移除附件");
+        h.frame();
+        assert!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .unwrap()
+                .staged_files
+                .is_empty()
+        );
+        h.click(Role::Button, "新增自訂欄位");
+        h.frame();
+        assert_eq!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .unwrap()
+                .editor_rows
+                .as_ref()
+                .unwrap()
+                .fields
+                .len(),
+            1
+        );
+        h.type_text("Reference");
+        h.frame();
+        assert_eq!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .unwrap()
+                .editor_rows
+                .as_ref()
+                .unwrap()
+                .fields[0]
+                .name,
+            "Reference"
+        );
+        h.click(Role::Button, "欄位操作");
+        h.frame();
+        h.click(Role::MenuItem, "移除欄位");
+        h.frame();
+        assert!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .unwrap()
+                .editor_rows
+                .as_ref()
+                .unwrap()
+                .fields
+                .is_empty()
+        );
+        h.key(cpui::Key::Escape);
+        h.frame();
+        h.secondary_click(Role::Link, "登入資料");
+        h.frame();
+        snapshot(&h, "sidebar-menu");
+        h.click(Role::MenuItem, "在此搜尋");
+        h.frame();
+        assert!(matches!(h.app.browser.page, Page::Kind(1)));
+        h.click(Role::Link, "所有項目");
+        h.frame();
+        h.click_at((100., 770.));
+        h.frame();
+        snapshot(&h, "account-menu");
+        h.click(Role::MenuItem, "匯入保險庫");
+        h.frame();
+        assert!(matches!(
+            h.app.browser.cloud.as_deref().map(|p| &p.0),
+            Some(cloud_ui::Screen::Import)
+        ));
+        h.key(cpui::Key::Escape);
+        h.frame();
+        h.click_at((100., 770.));
+        h.frame();
+        h.click(Role::MenuItem, "組織與集合");
+        h.frame();
+        snapshot(&h, "organizations");
+        h.click(Role::Button, "邀請成員");
+        h.frame();
+        snapshot(&h, "invite");
+        h.key(cpui::Key::Escape);
+        h.frame();
+        h.click_at((100., 770.));
+        h.frame();
+        h.click(Role::MenuItem, "登出…");
+        h.frame();
+        h.click(Role::Button, "取消");
+        h.frame();
+        assert!(h.app.connection.is_some());
+        h.secondary_click_at((347., 161.));
+        h.frame();
+        snapshot(&h, "item-menu");
+        for (action, screen) in [
+            ("匯出 Bitwarden JSON", "export-json"),
+            ("匯出 CSV", "export-csv"),
+            ("分享檔案", "file-send"),
+            ("建立分享連結", "send-preview"),
+            ("移至組織…", "assign-organization"),
+        ] {
+            h.click(Role::MenuItem, action);
+            h.frame();
+            assert!(h.app.browser.cloud.is_some());
+            if screen != "send-preview" {
+                snapshot(&h, screen);
+            }
+            h.key(cpui::Key::Escape);
+            h.frame();
+            assert!(h.app.browser.cloud.is_none());
+            h.secondary_click_at((347., 161.));
+            h.frame();
+        }
+        h.click(Role::MenuItem, "建立副本");
+        h.frame();
+        assert!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.id.is_nil() && d.name.contains("Cloudflare"))
+        );
+        h.click(Role::Button, "取消");
+        h.frame();
+        let result = h.click_at((500., 24.));
+        assert!(
+            result
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == palette::window())
+        );
+        h.frame();
+        h.get(Role::Link, "所有項目");
+        palette_window(&mut h);
+        h.frame();
+        assert!(h.app.palette.is_some());
+        h.key(cpui::Key::Escape);
+        h.frame();
+        assert!(h.app.palette.is_none());
+        primary(&mut h);
+        let result = h.shortcut(Shortcut::command('k'));
+        assert!(
+            result
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == palette::window())
+        );
+        palette_window(&mut h);
         h.frame();
         h.frame();
         assert!(h.app.palette.is_some());
@@ -1570,14 +2298,22 @@ mod tests {
                 .name,
             "GitHub"
         );
+        primary(&mut h);
         h.shortcut(Shortcut::command('w'));
         h.frame();
         assert!(h.app.locked && h.app.connection.is_none());
         assert_eq!(h.app.email, "usagi@chiikawarden.test");
         h.get(Role::Button, "重新登入");
         snapshot(&h, "last-tab");
+        h.click(Role::Button, "更多解鎖選項");
+        h.frame();
+        h.get(Role::Button, "重新登入");
+        h.click(Role::Button, "返回");
+        h.frame();
+        assert!(!h.app.browser.unlock_options);
         h.app.password = std::env::var("TRIWARDEN_DEV_PASSWORD")
             .unwrap_or_else(|_| "chiikawa-dev-password".into());
+        h.frame();
         h.click(Role::Button, "重新登入");
         for _ in 0..200 {
             h.frame();
@@ -1596,11 +2332,63 @@ mod tests {
         h.frame();
         assert!(h.app.bridge.request.is_none());
         assert!(h.app.signing.is_none());
-        h.app.browser.page = Page::Integrations;
+        let selected = h.app.browser.selected;
+        let output = h.click(Role::Button, "解鎖與瀏覽器設定");
+        assert!(
+            output
+                .open_windows
+                .iter()
+                .any(|(id, _)| *id == settings::window())
+        );
+        h.ctx.set_windows(
+            settings::window(),
+            &[cpui::Window::MAIN, settings::window()],
+        );
+        h.resize(820, 640);
         h.frame();
+        snapshot(&h, "settings");
+        for &(label, pane) in &[
+            ("帳戶", settings::Pane::Accounts),
+            ("安全性", settings::Pane::Security),
+            ("快捷鍵", settings::Pane::Shortcuts),
+            ("伺服器", settings::Pane::Server),
+            ("開發者", settings::Pane::Developer),
+            ("授權條款", settings::Pane::License),
+            ("關於", settings::Pane::About),
+            ("瀏覽器", settings::Pane::Browser),
+        ] {
+            h.click(Role::Link, label);
+            h.frame();
+            assert_eq!(h.app.settings_tab, pane);
+            if pane == settings::Pane::Developer {
+                h.click(Role::Switch, "顯示 Secrets");
+                h.frame();
+                snapshot(&h, "developer");
+                h.click(Role::Link, "Secrets");
+                h.frame();
+                assert_eq!(h.app.settings_tab, settings::Pane::Secrets);
+                snapshot(&h, "secrets");
+                h.click(Role::Button, "自動偵測工具");
+                h.frame();
+                h.get(Role::Button, "收起");
+                h.click(Role::Button, "收起");
+                h.frame();
+                h.click(Role::Button, "新增工具");
+                h.frame();
+                snapshot(&h, "secrets-editor");
+                h.click(Role::Link, "開發者");
+                h.frame();
+                h.click(Role::Switch, "顯示 Secrets");
+                h.frame();
+                assert!(!h.app.dev.visible());
+            }
+        }
         h.frame();
         snapshot(&h, "integrations");
-        h.app.browser.page = Page::All;
+        h.key(cpui::Key::Escape);
+        h.ctx.set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN]);
+        h.resize(1190, 800);
+        assert_eq!(h.app.browser.selected, selected);
         h.frame();
         h.shortcut(Shortcut::command('f'));
         h.frame();
@@ -1610,12 +2398,128 @@ mod tests {
         h.click(Role::Button, "編輯");
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "GitHub");
+        let edited_id = h.app.browser.draft.as_ref().unwrap().id;
         snapshot(&h, "edit");
+        h.resize(1190, 1060);
+        h.frame();
+        h.click(Role::Button, "新增網站");
+        h.frame();
+        h.type_text("https://accounts.example.test/login");
+        h.frame();
+        let rows = h
+            .app
+            .browser
+            .draft
+            .as_mut()
+            .unwrap()
+            .editor_rows
+            .as_mut()
+            .unwrap();
+        assert_eq!(rows.websites[1].text, "https://accounts.example.test/login");
+        rows.websites[1].mode = Some(3);
+        rows.fields
+            .push(item_fields::Field::new("Team", "Engineering", 0));
+        rows.fields.push(item_fields::Field::new("PIN", "1234", 1));
+        h.frame();
+        snapshot(&h, "editor-fields");
+        let first = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some("欄位操作"))
+            .unwrap();
+        h.click_at(first.center());
+        h.frame();
+        h.click(Role::MenuItem, "下移");
+        h.frame();
+        assert_eq!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .unwrap()
+                .editor_rows
+                .as_ref()
+                .unwrap()
+                .fields[0]
+                .name,
+            "PIN"
+        );
+        h.resize(1190, 800);
+        h.frame();
         h.click(Role::Button, "取消");
         h.frame();
+        h.click(Role::Button, "編輯");
+        h.frame();
+        assert_eq!(
+            h.app
+                .browser
+                .draft
+                .as_ref()
+                .unwrap()
+                .editor_rows
+                .as_ref()
+                .unwrap()
+                .websites
+                .len(),
+            1
+        );
+        let dialog = h.click(Role::Button, "新增附件").file_dialog.unwrap();
+        h.ctx.input.file_dialog = Some((dialog.0, vec![path]));
+        h.frame();
+        h.frame();
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().staged_files.len(), 1);
+        snapshot(&h, "edit-attachment");
+        h.resize(960, 640);
+        h.frame();
+        let save = h.get(Role::Button, "儲存").center();
+        let lock = h.get(Role::Button, "鎖定全部  Ctrl+L").center();
+        assert!(save.1 > 590. && lock.1 > 590. && lock.0 - save.0 > 65.);
+        snapshot(&h, "edit-compact");
+        h.resize(1190, 800);
+        h.frame();
+        h.click(Role::Button, "取消");
+        h.frame();
+        assert!(h.app.browser.draft.is_none());
+        assert!(
+            h.app
+                .connection
+                .as_ref()
+                .unwrap()
+                .vault
+                .get(edited_id)
+                .unwrap()
+                .attachments
+                .is_empty()
+        );
         h.key(cpui::Key::Escape);
         h.resize(960, 640);
         snapshot(&h, "compact");
+        h.resize(1190, 920);
+        h.frame();
+        h.drag_at((229., 395.), (285., 395.));
+        h.frame();
+        assert!(h.app.desktop.sidebar_width.is_some_and(|w| w > 255));
+        let v = Arc::get_mut(&mut h.app.connection.as_mut().unwrap().vault).unwrap();
+        v.folders = vec![
+            ("1".into(), "Dev/Git".into()),
+            ("2".into(), "Dev".into()),
+            ("3".into(), "Dev/Triwarden".into()),
+            ("4".into(), "Home/Travel".into()),
+        ];
+        h.frame();
+        h.frame();
+        snapshot(&h, "folder-tree");
+        h.secondary_click(Role::TreeItem, "Git");
+        h.frame();
+        snapshot(&h, "folder-menu");
+        h.click(Role::MenuItem, "新增子資料夾");
+        h.frame();
+        assert!(h.app.browser.folder.is_some());
+        h.key(cpui::Key::Escape);
+        h.frame();
+        h.click(Role::TreeItem, "Git");
+        h.frame();
+        assert!(matches!(&h.app.browser.page,Page::Folder(id) if id=="1"));
         h.shortcut(Shortcut::command('n'));
         h.frame();
         assert!(h.app.browser.draft.as_ref().unwrap().id.is_nil());

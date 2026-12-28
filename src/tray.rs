@@ -15,6 +15,7 @@ use windows_sys::Win32::{
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 thread_local! {
+    static HOVER:RefCell<Option<(std::time::Instant,crate::autotype::Window)>>=const{RefCell::new(None)};
     static STATE:RefCell<Option<(mpsc::Sender<Event>,cpui::Waker,u32)>>=const{RefCell::new(None)};
 }
 const REBIND: u32 = WM_APP + 2;
@@ -155,7 +156,32 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         CALLBACK => {
             match l as u32 {
-                WM_LBUTTONUP => dispatch(Command::Show),
+                WM_MOUSEMOVE | WM_LBUTTONDOWN => HOVER.with_borrow_mut(|last| {
+                    if last
+                        .as_ref()
+                        .is_none_or(|(at, _)| at.elapsed().as_millis() > 200)
+                        && let Some(w) =
+                            crate::autotype::Window::foreground().filter(|w| w.browser())
+                    {
+                        *last = Some((std::time::Instant::now(), w));
+                    }
+                }),
+                WM_LBUTTONUP => {
+                    let previous = HOVER.take();
+                    let window = match crate::autotype::Window::foreground() {
+                        Some(w) if w.browser() => Some(w),
+                        Some(w) if !w.shell() => None,
+                        _ => previous
+                            .filter(|(at, _)| at.elapsed().as_secs() < 2)
+                            .map(|(_, w)| w),
+                    };
+                    let mut pt = POINT::default();
+                    unsafe {
+                        GetCursorPos(&mut pt);
+                        SetForegroundWindow(hwnd);
+                    }
+                    dispatch(Command::TrayPanel(pt.x, pt.y, window));
+                }
                 WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd),
                 _ => {}
             }
@@ -186,6 +212,26 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 }
 pub struct Tray(usize, mpsc::Sender<BindingRequest>);
 impl Tray {
+    pub fn anchor(&self) -> (i32, i32) {
+        let icon = NOTIFYICONIDENTIFIER {
+            cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: self.0 as HWND,
+            uID: 1,
+            ..Default::default()
+        };
+        let mut r = RECT::default();
+        // Explorer may hide the icon in overflow. Fall back to the primary work area.
+        unsafe {
+            if Shell_NotifyIconGetRect(&icon, &mut r) >= 0 && r.right > r.left {
+                ((r.left + r.right) / 2, r.top)
+            } else {
+                (
+                    GetSystemMetrics(SM_CXSCREEN) - 1,
+                    GetSystemMetrics(SM_CYSCREEN) - 1,
+                )
+            }
+        }
+    }
     pub fn bind(&self, index: usize, combo: Combo) -> bool {
         if index >= hotkeys::ACTIONS.len() || self.1.send((index, combo)).is_err() {
             return false;

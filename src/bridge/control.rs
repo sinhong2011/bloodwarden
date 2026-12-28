@@ -2,7 +2,7 @@
 use super::*;
 use crate::desktop::{Command, Event};
 use std::sync::mpsc::Sender;
-fn endpoint() -> Result<String> {
+pub(super) fn endpoint() -> Result<String> {
     // Isolate side-by-side installations. check_peer also verifies both process images.
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
@@ -37,6 +37,11 @@ pub fn listen(tx: Sender<Event>, wake: cpui::Waker) -> Result<()> {
                 check_peer(&file, true)?;
                 let message = frame(&mut file, 4096)?;
                 let cmd = match message.as_slice() {
+                    bytes if bytes.starts_with(b"run ") => {
+                        let name = std::str::from_utf8(&bytes[4..])?;
+                        ensure!(crate::developer::profile::shortcut(name), "invalid profile");
+                        Command::Run(name.into())
+                    }
                     bytes if bytes.starts_with(b"open ") => {
                         let path = PathBuf::from(std::str::from_utf8(&bytes[5..])?);
                         ensure!(

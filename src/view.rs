@@ -13,7 +13,7 @@ fn icon_button(ui: &mut Ui<'_>, icon: I, label: &str) -> bool {
 fn small(ui: &mut Ui<'_>, text: &str) {
     ui.text(text).muted().text_sm().font_medium();
 }
-fn kind_icon(kind: u8) -> I {
+pub(crate) fn kind_icon(kind: u8) -> I {
     match kind {
         1 => I::Key,
         2 => I::FileText,
@@ -26,53 +26,60 @@ fn kind_icon(kind: u8) -> I {
         _ => I::File,
     }
 }
-fn tile(ui: &mut Ui<'_>, item: &Item, side: i32) {
-    let t = ui.theme();
-    ui.icon(kind_icon(item.kind))
-        .size(if side > 32 { 22 } else { 17 })
-        .text_color(t.muted_foreground);
-}
+use crate::graphite::{edge, panel, strong, tile};
 impl Cwarden {
     pub fn signin(&mut self, ui: &mut Ui<'_>) {
+        if self.locked {
+            if self.browser.unlock_options {
+                self.unlock_options_view(ui);
+            } else {
+                self.unlock_view(ui);
+            }
+            return;
+        }
         let t = ui.theme();
         let (w, h) = ui.window_size();
-        let h = h - 86.;
+        let h = h - 60.;
         let busy = self.pending.is_some();
 
-        ui.row().fill().gap(6).px(5).children(|ui| {
+        ui.row().fill().gap(6).px(5).pb(5).children(|ui| {
             let previous = self.server;
             if !self.collapsed {
                 ui.column()
-                    .w(if w < 1080. { 195 } else { 222 })
+                    .w(self.sidebar_width(w).max(260.))
                     .h_fill()
-                    .rounded(10)
-                    .p(10)
+                    .p(12)
                     .gap(5)
-                    .bg(t.surface)
                     .children(|ui| {
                         ui.row().h(33).gap(8).items_center().children(|ui| {
                             ui.icon(I::Layers).size(17).text_color(t.ring);
                             ui.text(crate::lang::tr("保險庫來源")).font_semibold();
                         });
-                        ui.separator();
                         ui.scroll()
                             .fill()
                             .gap(3)
                             .disabled(busy || self.locked)
                             .children(|ui| {
-                                ui.sidebar_label(crate::lang::tr("本機檔案"));
-                                ui.sidebar_item(&mut self.server, 4, "KeePass")
-                                    .icon(I::Database);
-                                ui.sidebar_label(crate::lang::tr("線上帳戶"));
-                                ui.sidebar_item(&mut self.server, 2, "Bitwarden US")
-                                    .icon(I::Cloud);
-                                ui.sidebar_item(&mut self.server, 3, "Bitwarden EU")
-                                    .icon(I::Cloud);
-                                ui.sidebar_item(&mut self.server, 1, crate::lang::tr("自架伺服器"))
+                                ui.with_theme(t.with_radius(12), |ui| {
+                                    self.recent_list(ui);
+                                    ui.sidebar_label(crate::lang::tr("本機檔案"));
+                                    ui.sidebar_item(&mut self.server, 4, "KeePass")
+                                        .icon(I::Database);
+                                    ui.sidebar_label(crate::lang::tr("線上帳戶"));
+                                    ui.sidebar_item(&mut self.server, 2, "Bitwarden US")
+                                        .icon(I::Cloud);
+                                    ui.sidebar_item(&mut self.server, 3, "Bitwarden EU")
+                                        .icon(I::Cloud);
+                                    ui.sidebar_item(
+                                        &mut self.server,
+                                        1,
+                                        crate::lang::tr("自架伺服器"),
+                                    )
                                     .icon(I::Server);
-                                ui.sidebar_label(crate::lang::tr("開發環境"));
-                                ui.sidebar_item(&mut self.server, 0, "Kiri")
-                                    .icon(I::Terminal);
+                                    ui.sidebar_label(crate::lang::tr("開發環境"));
+                                    ui.sidebar_item(&mut self.server, 0, "Kiri")
+                                        .icon(I::Terminal);
+                                })
                             });
                         if !self.tabs.is_empty()
                             && ui
@@ -87,7 +94,11 @@ impl Cwarden {
                         }
                     });
             }
-            ui.scroll().fill().rounded(10).bg(t.surface).children(|ui| {
+            if self.connection.is_some() || (self.locked && !self.browser.unlock_options) {
+                ui.request_repaint();
+                return;
+            }
+            ui.scroll().fill().rounded(18).bg(panel(t)).children(|ui| {
                 ui.column()
                     .w_fill()
                     .min_h(h)
@@ -95,7 +106,7 @@ impl Cwarden {
                     .py(20)
                     .children(|ui| {
                         ui.column().w(392).gap(13).disabled(busy).children(|ui| {
-                            if !self.locked && self.collapsed {
+                            if self.collapsed {
                                 ui.segmented(&mut self.server)
                                     .w_fill()
                                     .aria_label(crate::lang::tr("伺服器"))
@@ -111,113 +122,76 @@ impl Cwarden {
                                 self.password.zeroize();
                                 self.confirm.zeroize();
                                 self.code.zeroize();
+                                self.device_code = false;
                                 self.error.clear();
                                 self.save_cache = false;
                                 self.epoch += 1;
                             }
                             ui.row().w_fill().gap(13).items_center().children(|ui| {
-                                if self.locked {
-                                    ui.icon(I::Lock).size(22).text_color(t.muted_foreground);
-                                }
                                 ui.column().w_fill().gap(3).children(|ui| {
-                                    ui.text(if self.locked {
-                                        crate::lang::tr("保險庫已鎖定")
-                                    } else {
-                                        workspace::source(self.server)
-                                    })
-                                    .font_semibold()
-                                    .text_size(21);
-                                    ui.text(if self.locked {
-                                        crate::lang::tr("解鎖後繼續使用")
-                                    } else {
-                                        match self.server {
-                                            4 => crate::lang::tr("本機 KDBX 檔案"),
-                                            0 => crate::lang::tr("Vaultwarden 本機測試環境"),
-                                            1 => crate::lang::tr("Bitwarden 或 Vaultwarden"),
-                                            _ => crate::lang::tr("登入 Bitwarden 保險庫"),
-                                        }
+                                    ui.text(workspace::source(self.server))
+                                        .font_semibold()
+                                        .text_size(21);
+                                    ui.text(match self.server {
+                                        4 => crate::lang::tr("本機 KDBX 檔案"),
+                                        0 => crate::lang::tr("Vaultwarden 本機測試環境"),
+                                        1 => crate::lang::tr("Bitwarden 或 Vaultwarden"),
+                                        _ => crate::lang::tr("登入 Bitwarden 保險庫"),
                                     })
                                     .muted()
                                     .text_sm();
                                 });
                             });
-                            if !self.locked {
-                                ui.column().w_fill().gap(9).children(|ui| {
-                                    if self.server == 4 {
-                                        file_picker(ui, &mut self.local);
-                                    } else if self.server == 1 {
-                                        text_field(ui, |ui| {
-                                            ui.text_input(&mut self.custom)
-                                                .w_fill()
-                                                .placeholder("https://vault.example.com")
-                                                .aria_label(crate::lang::tr("伺服器網址"));
-                                        });
-                                    } else {
-                                        ui.row().gap(7).children(|ui| {
-                                            ui.icon(if self.server == 0 {
-                                                I::Server
-                                            } else {
-                                                I::Cloud
-                                            })
-                                            .size(15)
-                                            .text_color(t.muted_foreground);
-                                            small(
-                                                ui,
-                                                match self.server {
-                                                    0 => crate::lang::tr(
-                                                        "本機開發專用  ·  127.0.0.1:18880",
-                                                    ),
-                                                    2 => api::US,
-                                                    _ => api::EU,
-                                                },
-                                            );
-                                        });
-                                    }
-                                });
-                                if self.server != 4 {
-                                    ui.column().gap(7).w_fill().children(|ui| {
-                                        small(ui, crate::lang::tr("電子郵件"));
-                                        text_field(ui, |ui| {
-                                            let input = ui
-                                                .text_input(&mut self.email)
-                                                .w_fill()
-                                                .large()
-                                                .icon(I::Mail)
-                                                .aria_label(crate::lang::tr("電子郵件"));
-                                            if self.server == 0 {
-                                                input.placeholder(crate::lang::tr(
-                                                    "輸入 Kiri 測試帳號",
-                                                ));
-                                            } else {
-                                                input.placeholder("name@example.com");
-                                            }
-                                        });
+                            ui.column().w_fill().gap(9).children(|ui| {
+                                if self.server == 4 {
+                                    file_picker(ui, &mut self.local);
+                                } else if self.server == 1 {
+                                    text_field(ui, |ui| {
+                                        ui.text_input(&mut self.custom)
+                                            .w_fill()
+                                            .placeholder("https://vault.example.com")
+                                            .aria_label(crate::lang::tr("伺服器網址"));
+                                    });
+                                } else {
+                                    ui.row().gap(7).children(|ui| {
+                                        ui.icon(if self.server == 0 {
+                                            I::Server
+                                        } else {
+                                            I::Cloud
+                                        })
+                                        .size(15)
+                                        .text_color(t.muted_foreground);
+                                        small(
+                                            ui,
+                                            match self.server {
+                                                0 => crate::lang::tr(
+                                                    "本機開發專用  ·  127.0.0.1:18880",
+                                                ),
+                                                2 => api::US,
+                                                _ => api::EU,
+                                            },
+                                        );
                                     });
                                 }
-                            } else {
-                                ui.text(&self.email).font_semibold().w_fill().truncate();
-                                ui.text(if self.server == 4 {
-                                    crate::lang::tr("KeePass · 本機檔案")
-                                } else {
-                                    self.address()
-                                })
-                                .muted()
-                                .text_sm()
-                                .w_fill()
-                                .truncate();
-                            }
-                            if self.locked
-                                && self.ticket.is_some()
-                                && ui
-                                    .button(crate::lang::tr("使用 Windows Hello 解鎖"))
-                                    .icon(I::ShieldCheck)
-                                    .primary()
-                                    .large()
-                                    .w_fill()
-                                    .clicked()
-                                && !busy
-                            {
-                                self.hello_login();
+                            });
+                            if self.server != 4 {
+                                ui.column().gap(7).w_fill().children(|ui| {
+                                    small(ui, crate::lang::tr("電子郵件"));
+                                    text_field(ui, |ui| {
+                                        let input = ui
+                                            .text_input(&mut self.email)
+                                            .w_fill()
+                                            .large()
+                                            .icon(I::Mail)
+                                            .aria_label(crate::lang::tr("電子郵件"));
+                                        if self.server == 0 {
+                                            input
+                                                .placeholder(crate::lang::tr("輸入 Kiri 測試帳號"));
+                                        } else {
+                                            input.placeholder("name@example.com");
+                                        }
+                                    });
+                                });
                             }
                             let mut submit = false;
                             ui.column().gap(7).w_fill().children(|ui| {
@@ -245,10 +219,13 @@ impl Cwarden {
                                             .aria_label(crate::lang::tr("確認主密碼"))
                                             .submitted()
                                     });
-                                } else if !self.locked {
-                                    ui.checkbox(
+                                } else {
+                                    settings::toggle(
+                                        ui,
                                         &mut self.local.write,
                                         crate::lang::tr("允許編輯 KDBX 4（實驗性）"),
+                                        "",
+                                        true,
                                     );
                                     if self.local.write {
                                         small(
@@ -282,9 +259,12 @@ impl Cwarden {
                                 });
                                 file = cache::path(self.address(), &self.email)
                                     .filter(|p| p.is_file());
-                                ui.checkbox(
+                                settings::toggle(
+                                    ui,
                                     &mut self.save_cache,
                                     crate::lang::tr("儲存或更新個人保險庫的加密離線副本"),
+                                    "",
+                                    true,
                                 );
                             }
                             if !self.error.is_empty() {
@@ -298,8 +278,6 @@ impl Cwarden {
                                 } else {
                                     crate::lang::tr("開啟 KeePass")
                                 }
-                            } else if self.locked {
-                                crate::lang::tr("重新登入")
                             } else {
                                 crate::lang::tr("登入")
                             };
@@ -340,23 +318,6 @@ impl Cwarden {
                                     }
                                 });
                             }
-                            if self.locked
-                                && ui
-                                    .button(crate::lang::tr("關閉此保險庫並切換來源"))
-                                    .ghost()
-                                    .w_fill()
-                                    .clicked()
-                            {
-                                self.ticket = None;
-                                self.locked = false;
-                                self.email.clear();
-                                self.local = Default::default();
-                                self.confirm = String::new();
-                                self.password.clear();
-                                self.code.clear();
-                                self.error.clear();
-                                self.save_cache = false;
-                            }
                             ui.text(crate::lang::localized!(
                                 "閒置 {} 分鐘後鎖定  ·  剪貼簿保留 {} 秒",
                                 "Lock after {} min  ·  Clear clipboard after {}s",
@@ -373,83 +334,88 @@ impl Cwarden {
         });
     }
     pub fn workspace(&mut self, ui: &mut Ui<'_>, v: &Vault) {
+        let epoch = self.epoch;
         let t = ui.theme();
-        let narrow = ui.window_size().0 < 1080.;
+        let width = ui.window_size().0;
+        let narrow = width
+            - if self.collapsed {
+                0.
+            } else {
+                self.sidebar_width(width)
+            }
+            < 858.;
         let busy = self.pending.is_some() || self.enrolling.is_some();
         let offline = self.connection.as_ref().unwrap().session.offline();
-        let mut enroll = false;
+
         let mut reload = false;
-        if self.can_switch() && ui.shortcut_pressed(Shortcut::command('f')) {
-            self.browser.page = Page::All;
-        }
+        let server = self.address().to_owned();
         let section = self.section();
         let mut change = None;
         let b = &mut self.browser;
         if !busy && ui.key_pressed(Key::Escape) {
-            if b.review.take().is_none()
-                && b.forget.take().is_none()
-                && b.file_prompt.take().is_none()
-                && b.draft.take().is_none()
-                && b.folder.take().is_none()
-                && b.confirm.take().is_none()
-            {
-                b.search.clear();
-                b.reveal = false;
+            if let Some(row) = b.draft.as_mut().and_then(|item| {
+                item.staged_files
+                    .iter_mut()
+                    .find(|r| r.rename_from.is_some())
+            }) {
+                row.name = row.rename_from.take().unwrap();
+            } else {
+                if b.cloud.take().is_none()
+                    && b.review.take().is_none()
+                    && b.forget.take().is_none()
+                    && b.file_prompt.take().is_none()
+                    && b.draft.take().is_none()
+                    && b.folder.take().is_none()
+                    && b.confirm.take().is_none()
+                {
+                    b.search.clear();
+                    b.reveal = false;
+                }
+                self.error.clear();
             }
-            self.error.clear();
         }
         let editing = b.editing();
         let blocked = self.watch.stale || self.watch.checking;
-        if !offline && !blocked && !busy && !editing && ui.shortcut_pressed(Shortcut::command('n'))
-        {
-            b.new_item();
+        if !offline && !blocked && !busy && !editing {
+            if ui.shortcut_pressed(Shortcut::command('n')) {
+                b.create_kind(1);
+            } else if ui.shortcut_pressed(Shortcut::command('n').shift()) {
+                b.create_kind(2);
+            }
         }
         if (v.local || !offline) && !busy && !editing && ui.shortcut_pressed(Shortcut::command('r'))
         {
             change = Some(Change::Sync);
         }
-        ui.row().fill().gap(6).px(5).children(|ui| {
-            if !self.collapsed{
-                ui.column().w(if narrow{195}else{222}).h_fill().bg(t.surface).rounded(10).gap(5).p(8).children(|ui|{
-                    ui.row().w_fill().h(36).items_center().gap(6).children(|ui|{
-                        ui.icon(if v.local{I::Database}else{I::Cloud}).size(16).text_color(t.ring);
-                        ui.text(if v.local{"KeePass"}else{workspace::source(self.server)}).font_semibold().w_fill().truncate();
-
-                        if (v.local||!offline)&&icon_button(ui,I::Refresh,crate::lang::tr("重新同步  Ctrl+R"))&&!busy&&!editing{change=Some(Change::Sync);}
-                    });
-                    ui.scroll().fill().gap(2).disabled(busy||editing).children(|ui|{b.sidebar(ui,v,offline||blocked);});
-                    ui.separator();
-                    ui.row().h(32).w_fill().gap(7).items_center().children(|ui|{
-                        ui.icon(I::Layers).size(15).text_color(t.muted_foreground);
-                        ui.text(&self.email).text_sm().w_fill().truncate();
-                        if icon_button(ui,I::ChevronUpDown,crate::lang::tr("所有保險庫"))&&!busy&&!editing{self.tab_list=true;}
-                    });
-                });
-            }
+        let mut sidebar_action = None;
+        // Keep the splitter inside the rounded window frame. Let the outer
+        // surface paint the gutter all the way around both panes.
+        ui.row().fill().px(5).pb(4).children(|ui| {
+            let mut content=|app:&mut Self,ui:&mut Ui<'_>|{
+            if app.epoch!=epoch || app.connection.is_none(){return;}
+            let b=&mut app.browser;
             ui.column()
                 .fill()
-                .bg(t.surface)
-                .rounded(10)
                 .gap(8)
-                .p(if narrow{8}else{12})
+                .p(4)
                 .disabled(busy)
                 .children(|ui| {
-                    if self.watch.stale{
+                    if app.watch.stale{
                         ui.row().w_fill().px(10).py(7).gap(9).rounded(7).items_center().bg(t.surface.mix(t.warning,0.13)).children(|ui|{
                             ui.icon(I::Refresh).text_color(t.warning).size(16);
-                            ui.text(if !self.watch.issue.is_empty(){self.watch.issue.as_str()}else if editing{crate::lang::tr("外部檔案已變更。草稿仍在，已暫停儲存。")}else{crate::lang::tr("外部檔案已變更，正在重新載入。")}).text_sm().w_fill();
-                            if self.watch.issue.is_empty() && let Some(draft)=&b.draft&&ui.button(crate::lang::tr("保留草稿並同步")).small().primary().clicked(){
+                            ui.text(if !app.watch.issue.is_empty(){app.watch.issue.as_str()}else if editing{crate::lang::tr("外部檔案已變更。草稿仍在，已暫停儲存。")}else{crate::lang::tr("外部檔案已變更，正在重新載入。")}).text_sm().w_fill();
+                            if app.watch.issue.is_empty() && let Some(draft)=&b.draft&&ui.button(crate::lang::tr("保留草稿並同步")).small().primary().clicked(){
                                 change=Some(Change::RefreshDraft(draft.id,draft.folder.clone()));
                             }
-                            if editing && self.watch.issue.is_empty()&&ui.button(crate::lang::tr("放棄變更並重讀")).small().outline().clicked(){reload=true;}
+                            if editing && app.watch.issue.is_empty()&&ui.button(crate::lang::tr("放棄變更並重讀")).small().outline().clicked(){reload=true;}
                             if !editing&&ui.button(crate::lang::tr("重試")).small().outline().clicked(){change=Some(Change::Sync);}
                         });
                     }
-                    if !self.error.is_empty() {
+                    if !app.error.is_empty() {
                         ui.row().w_fill().gap(5).children(|ui| {
-                            ui.text(crate::lang::tr(&self.error)).text_color(t.danger).w_fill();
+                            ui.text(crate::lang::tr(&app.error)).text_color(t.danger).w_fill();
                             if icon_button(ui, I::Close, crate::lang::tr("關閉提示")) {
-                                self.error.clear();
+                                app.error.clear();
                             }
                         });
                     }
@@ -469,88 +435,38 @@ impl Cwarden {
                         .muted()
                         .text_sm();
                     }
-                    if b.review.is_some(){
-                        change=b.review_panel(ui,v,&mut self.clipboard,offline||blocked);
-                    }else if let Some(name) = &mut b.folder {
-                        ui.card().w_fill().p(22).gap(14).children(|ui| {
-                            ui.heading(crate::lang::tr("新增資料夾"));
-                            let enter = text_field(ui, |ui| ui
-                                .text_input(name)
-                                .w_fill()
-                                .placeholder(crate::lang::tr("資料夾名稱"))
-                                .autofocus()
-                                .submitted());
-                            if (enter || ui.button(crate::lang::tr("建立")).primary().disabled(blocked).clicked())&&!blocked
-                                && !name.trim().is_empty()
-                            {
-                                change = Some(Change::Folder(name.clone()));
-                            }
-                        });
-                        if ui.button(crate::lang::tr("取消")).clicked() {
-                            b.folder = None;
-                        }
+                    if let Some(p)=&mut b.cloud{
+                        let mut close=false;
+                        change=p.draw(ui,app.connection.as_ref().unwrap(),&mut app.clipboard,&server,&mut close);
+                        if close{b.cloud=None;}
+                    }else if b.review.is_some(){
+                        change=b.review_panel(ui,v,&mut app.clipboard,offline||blocked);
+                    }else if let Some(form)=&mut b.folder{
+                        let (op,cancel)=form.draw(ui,blocked);
+                        change=op;
+                        if cancel{b.folder=None;}
                     } else if let Some(item) = &mut b.draft {
-                        let (save, cancel) = editor(ui, v, item,blocked);
+                        let (save, cancel) = editor(ui, v, item, blocked, &mut b.editor_focus);
                         if save {
                             change = Some(Change::Save(item.clone()));
                         }
                         if cancel {
                             b.draft = None;
-                            self.error.clear();
+                            app.error.clear();
                         }
-                    } else if b.page==Page::Integrations {
-                        ui.scroll().fill().gap(18).p(12).children(|ui|{
-                            ui.title(crate::lang::tr("解鎖與瀏覽器"));
-                            ui.card().w_fill().p(20).gap(8).children(|ui|{self.desktop.preferences(ui,&mut self.clipboard);});
-                            ui.card().w_fill().p(20).gap(12).children(|ui|{
-                                ui.heading("Windows Hello");
-                                ui.text(crate::lang::tr("啟用後，鎖定時可用 Windows 的臉部、指紋或 PIN 驗證，重新開啟保險庫。關閉程式或登入過期後，請重新輸入主密碼。")).w_fill().muted();
-                                if self.ticket.is_some(){
-                                    if ui.button(crate::lang::tr("停用 Windows Hello")).outline().clicked(){self.ticket=None;}
-                                }else if ui.button(crate::lang::tr("啟用 Windows Hello")).icon(I::ShieldCheck).primary().disabled(offline&&!v.local).clicked(){enroll=true;}
-                                if offline&&!v.local{small(ui,crate::lang::tr("請先連線登入以啟用此功能"));}
-                            });
-                            ui.card().w_fill().p(20).gap(10).children(|ui|{
-                                ui.heading(crate::lang::tr("瀏覽器自動填入與通行金鑰"));
-                                ui.text(crate::lang::tr("先載入擴充套件，再從 HTTPS 網站的右鍵選單啟用需要的功能。")).muted().w_fill();
-                                ui.text(crate::lang::tr("欄位填入與儲存提示")).font_semibold();
-                                ui.text(crate::lang::tr("允許此網站後，點欄位右側的鑰匙或按 Alt + ↓。送出表單後可在桌面確認儲存或更新密碼。")).w_fill().text_sm();
-                                ui.text(crate::lang::tr("通行金鑰")).font_semibold();
-                                ui.text(crate::lang::tr("選擇「本頁使用 Cwarden 通行金鑰」，再點網站的建立或登入按鈕。每次都需要 Windows Hello。")).text_sm().w_fill();
-                                ui.text(crate::lang::tr("在 Chrome 或 Edge 擴充功能頁開啟開發人員模式，載入下方資料夾。只想填入一次時，可直接點工具列的 Cwarden。")).muted().w_fill();
-                                if let Ok(exe)=std::env::current_exe()&&let Some(dir)=exe.parent(){
-                                    let ext=dir.join("extension");
-                                    let path=if ext.is_dir(){ext}else{std::env::current_dir().unwrap_or_default().join("extension")};
-                                    ui.text(path.to_string_lossy()).text_sm().w_fill();
-                                }
-                                if ui.button(if self.bridge.enabled{crate::lang::tr("停用瀏覽器連線")}else{crate::lang::tr("啟用 Chrome 與 Edge 連線")}).outline().clicked(){
-                                    if let Err(e)=bridge::configure(!self.bridge.enabled).and_then(|_|self.bridge.start(ui.waker())){
-                                        self.error=e.to_string();
-                                    }else{ui.toast(crate::lang::tr("已更新瀏覽器設定")).success();}
-                                }
-                            });
-                            ui.card().w_fill().p(20).gap(10).children(|ui|{
-                                ui.heading(crate::lang::tr("帳戶安全"));
-                                ui.checkbox(&mut self.auto_sync,crate::lang::tr("自動同步已解鎖的線上保險庫（本次執行）"));
-                                small(ui,crate::lang::tr("每 30 秒檢查一次。編輯期間與鎖定後暫停。"));
-                                if let Some(e)=&self.connection.as_ref().unwrap().sync.error{ui.text(e).text_color(t.warning).w_fill();}
-                                ui.text(self.connection.as_ref().unwrap().session.label());
-                                small(ui,crate::lang::tr("鎖定全部  Ctrl+L"));
-                            });
-                        });
                     } else if b.page == Page::Generator {
-                        generator(ui, &mut b.generator, &mut b.generated, &mut self.clipboard);
+                        generator(ui, &mut b.generator, &mut b.generated, &mut app.clipboard);
                     } else {
-                        ui.row()
-                            .fill()
-                            .gap(if narrow { 12 } else { 18 })
-                            .children(|ui| {
-                                b.list(ui, v, narrow, offline||blocked, &section);
-                                ui.vertical_separator();
+
+                        ui.row().fill().gap(16).children(|ui| {
+                                if let Some((id,command))=b.list(ui, v, narrow, &section,offline||blocked) && let Some(i)=v.get(id){
+                                    change=b.run_item_command(ui,&mut app.clipboard,i,command);
+                                }
+
                                 if let Some(item) = b.selected.and_then(|id| v.get(id)) {
                                     ui.key(item.id, |ui| {
                                         change = b
-                                            .detail(ui, v, item, &mut self.clipboard, offline||blocked)
+                                            .detail(ui, v, item, &mut app.clipboard, offline||blocked)
                                             .or(change.take());
                                     });
                                 } else {
@@ -558,6 +474,13 @@ impl Cwarden {
                                         ui.icon(I::Search).size(32).text_color(t.muted_foreground);
                                         ui.heading(b.empty_message(v));
                                         if b.page!=Page::Audit&&!offline&&!blocked&&b.search.is_empty()&&ui.button(crate::lang::tr("新增項目")).primary().icon(I::Plus).clicked(){b.new_item();}
+                                        if !offline && !blocked && !busy
+                                            && matches!(b.page, Page::All | Page::Kind(1) | Page::Personal | Page::Folder(_) | Page::Favorites)
+                                            && let Some(prefill) = palette::LoginPrefill::parse(&b.search)
+                                            && ui.button(crate::lang::tr("新增登入資料")).icon(I::Plus).tooltip(&prefill.name).clicked()
+                                        {
+                                            prefill.start(b);
+                                        }
                                         if !b.search.is_empty() && ui.button(crate::lang::tr("清除搜尋")).clicked()
                                         {
                                             b.search.clear();
@@ -567,10 +490,31 @@ impl Cwarden {
                             });
                     }
                 });
+            };
+            if self.collapsed {content(self,ui);}else{
+                let old=self.sidebar_width(width);
+                let mut size=old;
+                graphite::split(self,ui,&mut size,180,Self::sidebar_limit(width),|app,ui|{
+                    ui.column().fill().gap(5).px(8).pt(8).pb(4).children(|ui|{
+                        let nav_theme=t.with_radius(12);
+                        ui.with_theme(nav_theme,|ui|{
+                            ui.scroll().fill().gap(2).pr(9).disabled(busy||editing).children(|ui|{
+                                sidebar_action=app.browser.sidebar(ui,v,offline||blocked);
+                            });
+                        });
+                        app.account_card(ui);
+                    });
+                },content);
+                if size!=old{self.desktop.resize_sidebar(size.round() as u32);}
+            }
         });
-        if enroll {
-            self.enroll();
+        if self.epoch != epoch || self.connection.is_none() {
+            return;
         }
+        if let Some(action) = sidebar_action {
+            self.sidebar_action(ui, action);
+        }
+
         if reload {
             self.change(Change::Sync);
         } else if let Some(change) = change
@@ -582,70 +526,6 @@ impl Cwarden {
 }
 
 impl Browser {
-    fn sidebar(&mut self, ui: &mut Ui<'_>, v: &Vault, offline: bool) {
-        let before = self.page.clone();
-        let mut nav = |ui: &mut Ui<'_>, page: Page, icon: I, title: &str| {
-            let n = if page == Page::Audit {
-                v.items.iter().filter(|i| i.has_risk()).count()
-            } else {
-                v.items.iter().filter(|i| page.accepts(i)).count()
-            };
-            ui.sidebar_item(&mut self.page, page, title)
-                .icon(icon)
-                .badge(n);
-        };
-        ui.sidebar_label(crate::lang::tr("項目"));
-        nav(ui, Page::All, I::Modules, crate::lang::tr("所有項目"));
-        nav(ui, Page::Favorites, I::Star, crate::lang::tr("我的最愛"));
-        for (k, title) in vault::TYPES {
-            if k <= if v.local { 2 } else { 5 } || v.items.iter().any(|i| i.kind == k) {
-                nav(ui, Page::Kind(k), kind_icon(k), crate::lang::tr(title));
-            }
-        }
-        nav(ui, Page::Passkeys, I::Key, crate::lang::tr("通行金鑰"));
-        nav(ui, Page::Files, I::Paperclip, crate::lang::tr("附件"));
-        if !v.local {
-            ui.sidebar_label(crate::lang::tr("保險庫"));
-            nav(ui, Page::Personal, I::User, crate::lang::tr("個人保險庫"));
-        }
-        if !offline && !v.local {
-            nav(ui, Page::Shared, I::Users, crate::lang::tr("共用保險庫"));
-        }
-        ui.sidebar_label(crate::lang::tr("工具"));
-        nav(ui, Page::Codes, I::Timer, crate::lang::tr("動態驗證碼"));
-        nav(ui, Page::Audit, I::ShieldCheck, crate::lang::tr("密碼健檢"));
-        ui.sidebar_item(
-            &mut self.page,
-            Page::Generator,
-            crate::lang::tr("密碼產生器"),
-        )
-        .icon(I::Shuffle);
-        ui.row().w_fill().children(|ui| {
-            ui.sidebar_label(crate::lang::tr("管理"));
-            ui.spacer();
-            if !offline && icon_button(ui, I::FolderPlus, crate::lang::tr("新增資料夾")) {
-                self.folder = Some(String::new());
-            }
-        });
-        for (id, title) in &v.folders {
-            ui.sidebar_item(&mut self.page, Page::Folder(id.clone()), title)
-                .icon(I::Folder);
-        }
-        if !v.local {
-            ui.sidebar_item(&mut self.page, Page::Archive, crate::lang::tr("封存"))
-                .icon(I::Archive);
-        }
-        ui.sidebar_item(&mut self.page, Page::Trash, crate::lang::tr("垃圾桶"))
-            .icon(I::Trash);
-        if self.page != before {
-            self.audit = Filter::All;
-            self.reveal_selection = true;
-            self.search.clear();
-            self.select(None);
-            self.generator.value.zeroize();
-        }
-    }
-
     fn empty_message(&self, v: &Vault) -> &'static str {
         use crate::lang::tr;
         if !self.search.is_empty() {
@@ -777,21 +657,153 @@ impl Browser {
             });
         }
     }
-    fn list(&mut self, ui: &mut Ui<'_>, v: &Vault, narrow: bool, offline: bool, section: &str) {
+    pub(crate) fn toolbar(
+        &mut self,
+        ui: &mut Ui<'_>,
+        left: i32,
+        v: &Vault,
+        offline: bool,
+        change: &mut Option<Change>,
+    ) -> bool {
+        let t = ui.theme();
+        let mut palette = false;
+        let width = (ui.window_size().0 as i32 - left - 468).clamp(240, 380);
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            if !offline {
+                self.new_menu(ui, v.local);
+            }
+            ui.spacer();
+            let (_, trigger) = ui
+                .row()
+                .w(width)
+                .h(34)
+                .px(12)
+                .items_center()
+                .rounded(17)
+                .bg(strong(t))
+                .border(1, edge(t))
+                .gap(8)
+                .hover(|s| s.bg(t.foreground.alpha(0.14)))
+                .children_with_response(|ui| {
+                    ui.icon(I::Search).size(15).text_color(t.muted_foreground);
+                    ui.text(crate::lang::localized!(
+                        "搜尋項目或執行命令",
+                        "Find items or run commands"
+                    ))
+                    .text_sm()
+                    .muted()
+                    .w_fill()
+                    .truncate();
+                    ui.row()
+                        .px(6)
+                        .py(2)
+                        .rounded(5)
+                        .bg(t.foreground.alpha(0.08))
+                        .children(|ui| {
+                            ui.text("Ctrl+K").text_sm().muted();
+                        });
+                });
+            if trigger.hovered() {
+                ui.set_cursor(cpui::CursorIcon::Pointer);
+            }
+            palette = trigger.clicked();
+            ui.spacer();
+            if let Some(i) = self.selected.and_then(|id| v.get(id)) {
+                ui.row()
+                    .px(9)
+                    .rounded(17)
+                    .bg(strong(t))
+                    .border(1, edge(t))
+                    .h(34)
+                    .gap(4)
+                    .items_center()
+                    .children(|ui| {
+                        if icon_button(
+                            ui,
+                            if self.reveal { I::EyeOff } else { I::Eye },
+                            if self.reveal {
+                                crate::lang::tr("隱藏機密欄位")
+                            } else {
+                                crate::lang::tr("顯示機密欄位")
+                            },
+                        ) {
+                            self.reveal = !self.reveal;
+                        }
+                        if !offline && i.editable() {
+                            if icon_button(
+                                ui,
+                                I::Star,
+                                if i.favorite {
+                                    crate::lang::tr("移除最愛")
+                                } else {
+                                    crate::lang::tr("加入最愛")
+                                },
+                            ) {
+                                let mut updated = i.clone();
+                                updated.favorite = !i.favorite;
+                                *change = Some(Change::Save(Box::new(updated)));
+                            }
+                            if ui
+                                .button(crate::lang::tr("編輯"))
+                                .icon(I::Edit)
+                                .ghost()
+                                .icon_only()
+                                .tooltip(crate::lang::tr("編輯"))
+                                .clicked()
+                            {
+                                self.reveal = false;
+                                self.draft = Some(Box::new(i.clone()));
+                                self.confirm = None;
+                            }
+                        }
+                        if !offline && i.can_move() {
+                            let actions = if i.deleted {
+                                &[(Action::Restore, I::Undo)][..]
+                            } else if i.archived {
+                                &[(Action::Unarchive, I::Archive)][..]
+                            } else if v.local {
+                                &[(Action::Trash, I::Trash)][..]
+                            } else {
+                                &[(Action::Archive, I::Archive), (Action::Trash, I::Trash)][..]
+                            };
+                            for &(action, icon) in actions {
+                                if icon_button(ui, icon, action.label()) {
+                                    self.confirm = Some(action);
+                                }
+                            }
+                        }
+                    });
+            }
+        });
+        palette
+    }
+    fn list(
+        &mut self,
+        ui: &mut Ui<'_>,
+        v: &Vault,
+        narrow: bool,
+        section: &str,
+        readonly: bool,
+    ) -> Option<(Uuid, item_menu::Command)> {
+        let mut command = None;
         let t = ui.theme();
         ui.column()
-            .w(if narrow { 244 } else { 294 })
+            .w(if narrow { 248 } else { 300 })
+            .bg(panel(t))
+            .border(1, edge(t))
+            .rounded(18)
+            .p(8)
             .h_fill()
             .gap(12)
             .children(|ui| {
-                let mut searched = false;
-                ui.row().w_fill().h(39).gap(5).children(|ui| {
+                let searched = ui.row().w_fill().items_center().gap(6).children(|ui| {
                     let mut search_theme = t;
                     search_theme.border = t.surface;
                     search_theme.ring = t.ring.alpha(0.);
                     search_theme.accent = t.muted;
                     let search = ui.with_theme(search_theme, |ui| {
                         ui.text_input(&mut self.search)
+                            .unframed()
                             .w_fill()
                             .icon(I::Search)
                             .clearable()
@@ -802,11 +814,13 @@ impl Browser {
                             ))
                             .response()
                     });
-                    if ui.shortcut_pressed(Shortcut::command('f')) {
+                    if std::mem::take(&mut self.focus_search)
+                        || ui.shortcut_pressed(Shortcut::command('f'))
+                    {
                         ui.focus(&search);
                         ui.select_text(&search, 0..self.search.len());
                     }
-                    searched = search.changed();
+                    let searched = search.changed();
                     if searched {
                         self.select(None);
                     }
@@ -814,17 +828,7 @@ impl Browser {
                         self.reverse = !self.reverse;
                         self.reveal_selection = true;
                     }
-                    if !offline
-                        && ui
-                            .button(crate::lang::tr("新增項目"))
-                            .icon(I::Plus)
-                            .icon_only()
-                            .ghost()
-                            .tooltip(crate::lang::tr("新增項目  Ctrl+N"))
-                            .clicked()
-                    {
-                        self.new_item();
-                    }
+                    searched
                 });
                 if self.page == Page::Audit {
                     self.audit_picker(ui, v);
@@ -847,7 +851,7 @@ impl Browser {
                 if self.selected != selected {
                     self.select(selected);
                 }
-                ui.column().fill().bg(t.surface).p(0).gap(3).children(|ui| {
+                ui.column().fill().p(0).gap(3).children(|ui| {
                     ui.row()
                         .px(8)
                         .h(28)
@@ -890,25 +894,29 @@ impl Browser {
                         });
                     let response = ui
                         .list(items.len())
-                        .row_height(50)
+                        .row_height(58)
                         .fill()
                         .row_key(|j| items[j].id)
                         .show(|ui, j| {
                             let i = items[j];
                             let active = Some(i.id) == self.selected;
-                            let bg = if active { t.selection } else { t.surface };
+                            let bg = if active {
+                                t.selection
+                            } else {
+                                t.surface.alpha(0.)
+                            };
                             let (_, r) = ui
                                 .row()
                                 .w_fill()
-                                .h(48)
+                                .h(56)
                                 .px(9)
                                 .gap(10)
                                 .items_center()
-                                .rounded(5)
+                                .rounded(13)
                                 .bg(bg)
                                 .hover(|s| s.bg(bg.mix(t.foreground, 0.05)))
                                 .children_with_response(|ui| {
-                                    tile(ui, i, 31);
+                                    tile(ui, i, 35);
                                     ui.column().w_fill().gap(3).children(|ui| {
                                         ui.text(&i.name).w_fill().truncate();
                                         ui.text(i.subtitle()).text_sm().muted().w_fill().truncate();
@@ -945,6 +953,11 @@ impl Browser {
                             if r.hovered() {
                                 ui.set_cursor(CursorIcon::Pointer);
                             }
+                            if !self.editing()
+                                && let Some(c) = item_menu::menu(ui, &r, i, v.local, readonly)
+                            {
+                                command = Some((i.id, c));
+                            }
                             if r.clicked() {
                                 self.select(Some(i.id));
                             }
@@ -955,6 +968,7 @@ impl Browser {
                     }
                 });
             });
+        command
     }
 }
 
@@ -970,65 +984,6 @@ impl Browser {
         let t = ui.theme();
         let mut change = None;
         ui.column().fill().gap(12).children(|ui| {
-            ui.row()
-                .w_fill()
-                .h(39)
-                .gap(4)
-                .items_center()
-                .children(|ui| {
-                    ui.icon(kind_icon(i.kind))
-                        .size(17)
-                        .text_color(t.muted_foreground);
-                    small(ui, vault::label(i.kind));
-                    ui.spacer();
-                    if icon_button(
-                        ui,
-                        if self.reveal { I::EyeOff } else { I::Eye },
-                        if self.reveal {
-                            crate::lang::tr("隱藏機密欄位")
-                        } else {
-                            crate::lang::tr("顯示機密欄位")
-                        },
-                    ) {
-                        self.reveal = !self.reveal;
-                    }
-                    if !offline && i.editable() {
-                        if icon_button(
-                            ui,
-                            I::Star,
-                            if i.favorite {
-                                crate::lang::tr("移除最愛")
-                            } else {
-                                crate::lang::tr("加入最愛")
-                            },
-                        ) {
-                            let mut updated = i.clone();
-                            updated.favorite = !i.favorite;
-                            change = Some(Change::Save(Box::new(updated)));
-                        }
-                        if ui.button(crate::lang::tr("編輯")).icon(I::Edit).ghost().clicked() {
-                            self.reveal = false;
-                            self.draft = Some(Box::new(i.clone()));
-                            self.confirm = None;
-                        }
-                    }
-                    if !offline && i.can_move() {
-                        let actions = if i.deleted {
-                            &[(Action::Restore, I::Undo)][..]
-                        } else if i.archived {
-                            &[(Action::Unarchive, I::Archive)][..]
-                        } else if v.local {
-                            &[(Action::Trash, I::Trash)][..]
-                        } else {
-                            &[(Action::Archive, I::Archive), (Action::Trash, I::Trash)][..]
-                        };
-                        for &(action, icon) in actions {
-                            if icon_button(ui, icon, action.label()) {
-                                self.confirm = Some(action);
-                            }
-                        }
-                    }
-                });
             if let Some(action) = self.confirm {
                 ui.card().w_fill().gap(8).children(|ui| {
                     ui.text(crate::lang::localized!("確定要將「{}」{}？","“{}” — {}?", i.name, action.label()))
@@ -1044,74 +999,12 @@ impl Browser {
                     });
                 });
             }
-            ui.scroll().fill().gap(14).children(|ui| {
-                ui.column()
-                    .w_fill()
-                    .p(12)
-                    .gap(10)
-                    .children(|ui| {
-                        ui.row().w_fill().gap(14).items_center().children(|ui| {
-
-                            ui.column().gap(3).w_fill().children(|ui| {
-                                ui.text(&i.name)
-                                    .text_size(20)
-                                    .font_semibold()
-                                    .w_fill()
-                                    .line_clamp(3);
-                                ui.text(if v.local {
-                                    v.folders
-                                        .iter()
-                                        .find(|f| f.0 == i.folder)
-                                        .map_or("KeePass", |f| f.1.as_str())
-                                } else if i.personal() {
-                                    crate::lang::tr("個人保險庫")
-                                } else {
-                                    &i.org
-                                })
-                                .muted()
-                                .text_sm()
-                                .w_fill()
-                                .truncate();
-                            });
-                            if i.favorite {
-                                ui.icon(I::Star).size(20).text_color(t.warning);
-                            }
-                        });
-                        if i.kind==1 {
-                            if !i.get("username").is_empty(){login_row(ui,clip,"使用者名稱",i.get("username"),false);}
-                            if !i.get("password").is_empty(){
-                                login_row(ui,clip,"密碼",i.get("password"),!self.reveal);
-                                if i.weak(){
-                                    ui.text(crate::lang::tr("少於 12 個字元")).text_sm().text_color(t.warning);
-                                }
-                            }
-                            if !i.get("uri").is_empty(){login_row(ui,clip,"網站",i.get("uri"),false);}
-                        } else if !i.get("password").is_empty(){
-                            data_row(ui,clip,crate::lang::tr("密碼"),i.get("password"),!self.reveal);
-                        }
-                        if !i.get("totp").is_empty() {
-                            if let Some((code, left, period)) = tools::otp(i.get("totp")) {
-                                let split = code.len() / 2;
-                                ui.row().w_fill().items_center().gap(10).children(|ui| {
-                                    ui.text(crate::lang::tr("動態驗證碼")).w(82).text_sm().muted();
-                                    ui.text(format!("{} {}", &code[..split], &code[split..]))
-                                        .text_size(19)
-                                        .font_semibold()
-                                        .tabular_nums(true);
-                                    ui.spacer();
-                                    ui.progress(left as f64 / period as f64).w(62);
-                                    small(ui, &crate::lang::localized!("{left} 秒","{left}s"));
-                                    if icon_button(ui, I::Copy, crate::lang::tr("複製驗證碼")) {
-                                        clip.copy(ui, &code);
-                                    }
-                                });
-
-                            } else {
-                                ui.text(crate::lang::tr("無法產生驗證碼，請檢查金鑰格式"))
-                                    .text_color(t.danger);
-                            }
-                        }
-
+            ui.scroll().fill().gap(8).children(|ui| {
+                let hero=graphite::identity(ui,v,i);
+                if !self.editing() && let Some(cmd)=item_menu::menu(ui,&hero,i,v.local,offline){change=self.run_item_command(ui,clip,i,cmd);}
+                let audit=self.page==Page::Audit;
+                if !audit { graphite::credentials(ui,v,i,clip,self.reveal); }
+                ui.column().w_fill().px(9).gap(6).children(|ui|{
                         if !i.deleted && !i.archived {self.related(ui,i);
                             if !offline && i.editable() && i.kind==1 && !i.get("password").is_empty() {
                                 if let Some(group)=i.groups.duplicate {
@@ -1140,6 +1033,7 @@ impl Browser {
                             ui.text(crate::lang::tr("此項目包含未加密的 HTTP 網址。請核對網站是否支援 HTTPS。")).text_sm().text_color(t.warning).w_fill();
                         }
                     });
+                if audit { graphite::credentials(ui,v,i,clip,self.reveal); }
                 if i.has_passkey{
                     ui.separator();
                     ui.column().w_fill().px(13).gap(8).children(|ui|{
@@ -1207,30 +1101,19 @@ impl Browser {
                             small(ui, crate::lang::tr("此項目僅供檢視"));
                         }
                     });
+                // Leave room for the floating window controls at the end of the scroll range.
+                ui.column().h(60).children(|_|{});
             });
         });
         change
     }
 }
-fn login_row(ui: &mut Ui<'_>, clip: &mut Clip, label: &str, value: &str, masked: bool) {
+pub(crate) fn website_row(ui: &mut Ui<'_>, clip: &mut Clip, value: &str) {
     let t = ui.theme();
-    let name = crate::lang::tr(label);
+    let name = crate::lang::tr("網站");
     ui.row().w_fill().items_center().gap(10).children(|ui| {
         ui.text(name).text_sm().muted().w(82);
-        if masked {
-            ui.text("••••••••••••")
-                .letter_spacing(1)
-                .text_size(16)
-                .w_fill();
-        } else if label == "密碼" {
-            ui.text(value).mono().w_fill();
-        } else {
-            ui.text(value).w_fill().text_color(if label == "網站" {
-                t.ring
-            } else {
-                t.foreground
-            });
-        }
+        ui.text(value).w_fill().text_color(t.ring);
         if icon_button(
             ui,
             I::Copy,
@@ -1262,135 +1145,626 @@ fn data_row(ui: &mut Ui<'_>, clip: &mut Clip, name: &str, value: &str, masked: b
     });
 }
 
-fn editor(ui: &mut Ui<'_>, v: &Vault, item: &mut Item, blocked: bool) -> (bool, bool) {
+fn form_card(ui: &mut Ui<'_>, fields: impl FnOnce(&mut Ui<'_>)) {
+    let t = ui.theme();
+    ui.column()
+        .w_fill()
+        .rounded(18)
+        .p(16)
+        .gap(10)
+        .bg(panel(t))
+        .border(1, edge(t))
+        .children(fields);
+}
+
+pub(crate) enum EditorFocus {
+    Field,
+    Files,
+}
+
+fn editor(
+    ui: &mut Ui<'_>,
+    v: &Vault,
+    item: &mut Item,
+    blocked: bool,
+    focus: &mut Option<EditorFocus>,
+) -> (bool, bool) {
+    use crate::lang::tr;
     let mut cancel = false;
     let mut save = false;
-    let t = ui.theme();
-    ui.row().w_fill().gap(10).items_center().children(|ui| {
-        ui.title(if item.id.is_nil() {
-            crate::lang::tr("新增項目")
-        } else {
-            crate::lang::tr("編輯項目")
+    let mut added_files = false;
+    if item.editor_rows.is_none() {
+        item.editor_rows = Some(Box::new(crate::item_fields::Rows::from_item(item)));
+    }
+    if item.staged_files.is_empty() {
+        item.staged_files.extend(
+            item.attachments
+                .iter()
+                .map(|(name, _)| attachments::Row::existing(name)),
+        );
+    }
+    let mut t = ui.theme().with_radius(10);
+    t.ring = t.foreground.alpha(0.14);
+    t.border = t.foreground.alpha(0.1);
+    t.surface = t
+        .background
+        .mix(t.foreground, if t.is_dark() { 0.105 } else { 0.01 });
+    ui.with_theme(t, |ui| {
+        ui.column().fill().items_center().children(|ui| {
+            ui.column().fill().max_w(696).gap(10).children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .px(12)
+                    .py(6)
+                    .gap(12)
+                    .children(|ui| {
+                        tile(ui, item, 40);
+                        ui.text(if item.id.is_nil() {
+                            tr("新增項目")
+                        } else {
+                            tr("編輯項目")
+                        })
+                        .font_bold()
+                        .text_size(20);
+                        ui.spacer();
+                        if item.id.is_nil() {
+                            let types = vault::TYPES.map(|(k, n)| (k, tr(n)));
+                            if ui
+                                .select(&mut item.kind, if v.local { &types[..2] } else { &types })
+                                .w(166)
+                                .aria_label(tr("項目類型"))
+                                .changed()
+                            {
+                                item.data.clear();
+                            }
+                        } else {
+                            ui.icon(kind_icon(item.kind))
+                                .size(16)
+                                .text_color(t.muted_foreground);
+                            small(ui, vault::label(item.kind));
+                        }
+                    });
+                let picker = ("item-files", item.id);
+                if let Some(paths) = ui.file_dialog_result(picker) {
+                    let paths = paths.to_vec();
+                    added_files = stage_files(ui, item, &paths);
+                }
+                let reveal = focus.take();
+                let mut drop_zone = None;
+                let (_, area) = ui
+                    .scroll()
+                    .fill()
+                    .px(12)
+                    .py(2)
+                    .gap(12)
+                    .children_with_response(|ui| {
+                        let mut fields = t;
+                        fields.ring = t.foreground.alpha(0.);
+                        fields.accent = t.foreground.alpha(0.35);
+                        ui.with_theme(fields, |ui| {
+                            editor_fields(ui, v, item, matches!(reveal, Some(EditorFocus::Field)));
+                            let (_, zone) = ui
+                                .column()
+                                .w_fill()
+                                .children_with_response(|ui| editor_files(ui, item));
+                            drop_zone = Some(zone.rect());
+                        });
+                    });
+                if reveal.is_some() || added_files {
+                    ui.scroll_to_end(&area);
+                }
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .px(12)
+                    .pr(78)
+                    .py(5)
+                    .gap(10)
+                    .children(|ui| {
+                        if !blocked
+                            && !ui.dropped_files().is_empty()
+                            && ui.pointer().is_some_and(|(x, y)| {
+                                let over = |r: cpui::Rect| {
+                                    x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+                                };
+                                over(area.rect()) && drop_zone.is_some_and(over)
+                            })
+                        {
+                            let paths = ui.dropped_files().to_vec();
+                            if stage_files(ui, item, &paths) {
+                                *focus = Some(EditorFocus::Files);
+                            }
+                        }
+                        if ui
+                            .button(tr("新增自訂欄位"))
+                            .icon(I::Plus)
+                            .ghost()
+                            .clicked()
+                        {
+                            item.editor_rows
+                                .as_mut()
+                                .unwrap()
+                                .fields
+                                .push(crate::item_fields::Field::new("", "", 1));
+                            *focus = Some(EditorFocus::Field);
+                        }
+                        ui.spacer();
+                        let invalid = item
+                            .editor_rows
+                            .as_ref()
+                            .unwrap()
+                            .error(v.local, item.kind == 1);
+                        if let Some(error) = invalid {
+                            ui.text(tr(error))
+                                .text_sm()
+                                .text_color(t.danger)
+                                .truncate()
+                                .tooltip(tr(error));
+                        }
+                        cancel = ui.button(tr("取消")).ghost().clicked();
+                        let valid = !blocked
+                            && invalid.is_none()
+                            && !item.name.trim().is_empty()
+                            && attachments::invalid(item).is_none();
+                        save = ui.button(tr("儲存")).primary().disabled(!valid).clicked()
+                            || (valid && ui.shortcut_pressed(Shortcut::command('s')));
+                    });
+            });
         });
-        ui.spacer();
-        cancel = ui.button(crate::lang::tr("取消")).ghost().clicked();
-        save = ui
-            .button(crate::lang::tr("儲存"))
-            .primary()
-            .icon(I::Check)
-            .disabled(blocked || item.name.trim().is_empty())
-            .clicked()
-            || (!blocked
-                && !item.name.trim().is_empty()
-                && ui.shortcut_pressed(Shortcut::command('s')));
     });
-    ui.scroll()
-        .fill()
-        .p(20)
-        .gap(12)
-        .bg(t.surface)
-        .rounded(9)
-        .children(|ui| {
-            let types = vault::TYPES.map(|(k, n)| (k, crate::lang::tr(n)));
-            if item.id.is_nil()
-                && ui
-                    .select(&mut item.kind, if v.local { &types[..2] } else { &types })
-                    .w_fill()
-                    .aria_label(crate::lang::tr("項目類型"))
-                    .changed()
-            {
-                item.data.clear();
+    (save, cancel)
+}
+
+fn stage_files(ui: &mut Ui<'_>, item: &mut Item, paths: &[std::path::PathBuf]) -> bool {
+    let start = item.staged_files.len();
+    for path in paths {
+        match attachments::Row::choose(path.clone()) {
+            Ok(row) => item.staged_files.push(row),
+            Err(_) => {
+                ui.toast(crate::lang::tr("無法選取此檔案"));
             }
-            small(ui, crate::lang::tr("名稱"));
-            text_field(ui, |ui| {
+        }
+    }
+    start != item.staged_files.len()
+}
+
+fn attachment_icon(name: &str) -> I {
+    match name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "heic") => I::FileImage,
+        Some("7z" | "zip" | "rar" | "tar" | "gz") => I::FileArchive,
+        Some("json" | "xml" | "yaml" | "toml" | "html") => I::FileCode,
+        Some("txt" | "pdf" | "doc" | "docx" | "md" | "rtf" | "csv") => I::FileText,
+        _ => I::File,
+    }
+}
+
+fn editor_files(ui: &mut Ui<'_>, item: &mut Item) {
+    use crate::lang::tr;
+    use attachments::Row;
+    let t = ui.theme();
+    let hovering = ui.files_hovering();
+    let picker = ("item-files", item.id);
+    ui.column()
+        .w_fill()
+        .rounded(16)
+        .px(16)
+        .py(10)
+        .gap(8)
+        .bg(if hovering { strong(t) } else { panel(t) })
+        .border(
+            1,
+            if hovering {
+                t.foreground.alpha(0.28)
+            } else {
+                edge(t)
+            },
+        )
+        .children(|ui| {
+            ui.row().w_fill().items_center().gap(9).children(|ui| {
+                ui.text(tr("附件")).font_semibold().text_sm();
+                if item.staged_files.is_empty() || hovering {
+                    small(ui, tr("拖放檔案至此"));
+                }
+                ui.spacer();
+                if ui
+                    .button(tr("新增附件"))
+                    .small()
+                    .ghost()
+                    .icon(I::Plus)
+                    .tooltip(tr("儲存時套用變更 · 每次最多 64 MiB"))
+                    .clicked()
+                {
+                    ui.show_file_dialog(picker, cpui::FileDialog::open_files());
+                }
+            });
+            let mut discard = None;
+            for (idx, row) in item.staged_files.iter_mut().enumerate() {
+                let original = item.attachments.get(idx);
+                let key = ("replace-file", item.id, idx);
+                if let Some(path) = ui.file_dialog_result(key).and_then(|p| p.first()) {
+                    match Row::choose(path.clone()) {
+                        Ok(next) => *row = next,
+                        Err(_) => {
+                            ui.toast(tr("無法選取此檔案"));
+                        }
+                    }
+                }
+                settings::divider(ui);
+                ui.key(idx, |ui| {
+                    ui.row()
+                        .w_fill()
+                        .h(42)
+                        .gap(11)
+                        .items_center()
+                        .children(|ui| {
+                            ui.icon(attachment_icon(&row.name))
+                                .size(22)
+                                .text_color(t.muted_foreground);
+                            let changed = original.is_some_and(|(name, _)| {
+                                row.removed || row.file.is_some() || name != &row.name
+                            });
+                            if row.rename_from.is_some() {
+                                let input = ui
+                                    .text_input(&mut row.name)
+                                    .w_fill()
+                                    .aria_label(tr("附件名稱"))
+                                    .autofocus()
+                                    .response();
+                                // Confirm and Undo can occupy the same button slot on
+                                // successive frames. Never replay one activation as the other.
+                                let confirm = ui.key("confirm-name", |ui| {
+                                    icon_button(ui, I::Check, tr("確認"))
+                                });
+                                if confirm || input.submitted() || input.lost_focus() {
+                                    if row.name.trim().is_empty() {
+                                        row.name = row.rename_from.take().unwrap();
+                                    }
+                                    row.rename_from = None;
+                                }
+                            } else {
+                                ui.column().w_fill().gap(2).children(|ui| {
+                                    ui.text(&row.name)
+                                        .font_medium()
+                                        .text_color(if row.removed {
+                                            t.muted_foreground
+                                        } else {
+                                            t.foreground
+                                        })
+                                        .w_fill()
+                                        .truncate()
+                                        .tooltip(&row.name);
+                                    if row.removed {
+                                        small(ui, tr("儲存時移除"));
+                                    } else if let Some(file) = &row.file {
+                                        let mut size = attachments::size(file.len as usize);
+                                        if original.is_some() {
+                                            size.push_str("  ·  ");
+                                            size.push_str(tr("儲存時替換"));
+                                        }
+                                        ui.text(size)
+                                            .muted()
+                                            .text_sm()
+                                            .tooltip(file.path.display().to_string());
+                                    } else if let Some((_, len)) = original {
+                                        small(ui, &attachments::size(*len));
+                                    }
+                                });
+                                if changed
+                                    && ui.key("undo-file", |ui| {
+                                        icon_button(ui, I::Undo, tr("復原附件變更"))
+                                    })
+                                {
+                                    *row = Row::existing(&original.unwrap().0);
+                                }
+                                if !row.removed {
+                                    let more = ui
+                                        .button(tr("附件操作"))
+                                        .icon(I::More)
+                                        .icon_only()
+                                        .ghost()
+                                        .tooltip(tr("附件操作"))
+                                        .response();
+                                    ui.dropdown_menu(&more).children(|ui| {
+                                        if ui.menu_item(tr("重新命名附件")).icon(I::Edit).clicked()
+                                        {
+                                            row.rename_from = Some(row.name.clone());
+                                        }
+                                        if ui
+                                            .menu_item(tr("替換附件"))
+                                            .icon(I::ArrowLeftRight)
+                                            .clicked()
+                                        {
+                                            ui.show_file_dialog(key, cpui::FileDialog::open_file());
+                                        }
+                                        ui.menu_separator();
+                                        if ui
+                                            .menu_item(tr("移除附件"))
+                                            .icon(I::Trash)
+                                            .danger()
+                                            .clicked()
+                                        {
+                                            if original.is_some() {
+                                                row.removed = true;
+                                            } else {
+                                                discard = Some(idx);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        })
+                });
+            }
+            if let Some(idx) = discard {
+                item.staged_files.remove(idx);
+            }
+            if let Some(error) = attachments::invalid(item) {
+                ui.text(tr(error)).text_sm().text_color(t.danger);
+            }
+        });
+}
+
+fn editor_fields(ui: &mut Ui<'_>, v: &Vault, item: &mut Item, reveal: bool) {
+    use crate::lang::tr;
+    form_card(ui, |ui| {
+        ui.row().w_fill().gap(14).items_center().children(|ui| {
+            ui.column().w_fill().gap(6).children(|ui| {
+                small(ui, tr("名稱"));
                 ui.text_input(&mut item.name)
-                    .aria_label(crate::lang::tr("名稱"))
-                    .placeholder(crate::lang::tr("項目名稱"))
+                    .aria_label(tr("名稱"))
+                    .placeholder(tr("項目名稱"))
                     .w_fill()
+                    .h(36)
                     .autofocus();
             });
-            ui.key(item.kind, |ui| {
-                for &(field, name, secret) in vault::fields(item.kind) {
-                    let name = crate::lang::tr(name);
+            if !v.folders.is_empty() {
+                ui.column().w_fill().gap(6).children(|ui| {
+                    small(ui, tr("資料夾"));
+                    let mut options = vec![(String::new(), tr("無資料夾").to_string())];
+                    options.extend(v.folders.clone());
+                    ui.select(&mut item.folder, &options)
+                        .aria_label(tr("資料夾"))
+                        .w_fill();
+                });
+            }
+            ui.column().gap(6).items_center().children(|ui| {
+                small(ui, tr("我的最愛"));
+                ui.switch(&mut item.favorite, "")
+                    .min_h(32)
+                    .aria_label(tr("加入我的最愛"));
+            });
+        });
+    });
+    let fields = vault::fields(item.kind);
+    if !fields.is_empty() {
+        ui.key(item.kind, |ui| {
+            form_card(ui, |ui| {
+                for &(field, label, secret) in fields {
+                    if field == "uri" {
+                        website_fields(ui, item.editor_rows.as_mut().unwrap());
+                        continue;
+                    }
+                    let name = tr(label);
                     let val = item.data.entry(field).or_default();
-                    ui.row().w_fill().items_center().children(|ui| {
+                    ui.column().w_fill().gap(6).children(|ui| {
                         small(ui, name);
-                        if field == "password" {
-                            ui.spacer();
-                            if ui
-                                .button(crate::lang::tr("產生新密碼"))
-                                .icon(I::Shuffle)
-                                .ghost()
-                                .small()
-                                .clicked()
+                        ui.row().w_fill().gap(6).items_center().children(|ui| {
+                            let input = ui.text_input(val).w_fill().aria_label(name);
+                            if field == "privateKey" {
+                                input.multiline(4).password().revealable();
+                            } else if secret {
+                                input.h(36).password().revealable();
+                            } else {
+                                input.h(36);
+                            }
+                            if field == "password" && icon_button(ui, I::Shuffle, tr("產生新密碼"))
                             {
                                 let mut g = Generator::default();
                                 g.roll();
                                 *val = g.value;
                             }
-                        }
-                    });
-                    text_field(ui, |ui| {
-                        let input = ui.text_input(val).w_fill().aria_label(name);
-                        if field == "privateKey" {
-                            input.multiline(4).password().revealable();
-                        } else if secret {
-                            input.password().revealable();
-                        }
+                        });
                     });
                 }
-            });
-            small(ui, crate::lang::tr("筆記"));
-            text_field(ui, |ui| {
-                ui.textarea(&mut item.notes)
-                    .w_fill()
-                    .aria_label(crate::lang::tr("筆記"))
-                    .multiline(4);
-            });
-            if !v.folders.is_empty() {
-                let mut options = vec![(String::new(), crate::lang::tr("無資料夾").to_string())];
-                options.extend(v.folders.clone());
-                ui.select(&mut item.folder, &options)
-                    .aria_label(crate::lang::tr("資料夾"))
-                    .w_fill();
-            }
-            ui.checkbox(&mut item.favorite, crate::lang::tr("加入我的最愛"));
-            let mut remove = None;
-            for (idx, (name, value, hidden)) in item.additions.iter_mut().enumerate() {
-                ui.row().w_fill().gap(8).children(|ui| {
-                    text_field(ui, |ui| {
-                        ui.text_input(name)
-                            .placeholder(crate::lang::tr("欄位名稱"))
-                            .w(170);
-                        let input = ui
-                            .text_input(value)
-                            .w_fill()
-                            .placeholder(crate::lang::tr("內容"));
-                        if *hidden {
-                            input.password().revealable();
-                        } else {
-                            drop(input);
-                        }
-                    });
-                    ui.checkbox(hidden, crate::lang::tr("隱藏"));
-                    if icon_button(ui, I::Trash, crate::lang::tr("移除新欄位")) {
-                        remove = Some(idx);
+            })
+        });
+    }
+    form_card(ui, |ui| {
+        small(ui, tr("筆記"));
+        ui.textarea(&mut item.notes)
+            .w_fill()
+            .aria_label(tr("筆記"))
+            .multiline(if item.kind == 2 { 10 } else { 3 });
+    });
+    let rows = item.editor_rows.as_mut().unwrap();
+    if rows.fields.is_empty() {
+        return;
+    }
+    form_card(ui, |ui| {
+        ui.text(tr("自訂欄位")).font_semibold().text_sm();
+        let mut action = None;
+        let count = rows.fields.len();
+        for (idx, field) in rows.fields.iter_mut().enumerate() {
+            ui.key(field.id, |ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    if field.kind > 2 {
+                        ui.text(&field.name).w_fill().truncate();
+                        small(ui, tr("連結欄位（唯讀）"));
+                        return;
                     }
-                });
-            }
-            if let Some(idx) = remove {
-                item.additions.remove(idx);
-            }
+                    let input = ui
+                        .text_input(&mut field.name)
+                        .placeholder(tr("欄位名稱"))
+                        .aria_label(tr("欄位名稱"))
+                        .w(160)
+                        .response();
+                    if reveal && idx + 1 == count {
+                        ui.focus(&input);
+                    }
+                    let kinds = [(0, tr("文字")), (1, tr("隱藏")), (2, tr("布林值"))];
+                    let previous = field.kind;
+                    if ui
+                        .select(&mut field.kind, &kinds)
+                        .aria_label(tr("欄位類型"))
+                        .w(108)
+                        .changed()
+                        && field.kind == 2
+                    {
+                        if field.value.is_empty() {
+                            field.value = "false".into();
+                        } else if !matches!(field.value.as_str(), "true" | "false") {
+                            field.kind = previous;
+                            ui.toast(tr("請先清空內容，再改用布林值"));
+                        }
+                    }
+                    if field.kind == 2 {
+                        let mut checked = field.value == "true";
+                        ui.row().w_fill().items_center().children(|ui| {
+                            if ui.switch(&mut checked, "").aria_label(tr("內容")).changed() {
+                                field.value = checked.to_string();
+                            }
+                            small(ui, &field.value);
+                        });
+                    } else {
+                        let value = ui
+                            .text_input(&mut field.value)
+                            .w_fill()
+                            .aria_label(tr("內容"))
+                            .placeholder(tr("內容"));
+                        if field.kind == 1 {
+                            value.password().revealable();
+                        } else {
+                            drop(value);
+                        }
+                    }
+                    if let Some(a) = row_actions(ui, idx, count, tr("欄位操作"), tr("移除欄位"))
+                    {
+                        action = Some(a);
+                    }
+                })
+            });
+        }
+        apply_row_action(&mut rows.fields, action);
+    });
+}
+
+fn row_actions(
+    ui: &mut Ui<'_>,
+    idx: usize,
+    len: usize,
+    label: &str,
+    remove: &str,
+) -> Option<(usize, Option<usize>)> {
+    use crate::lang::tr;
+    let trigger = ui
+        .button(label)
+        .icon(I::More)
+        .small()
+        .icon_only()
+        .ghost()
+        .tooltip(label)
+        .response();
+    let mut result = None;
+    ui.dropdown_menu(&trigger).children(|ui| {
+        if len > 1 {
             if ui
-                .button(crate::lang::tr("新增自訂欄位"))
-                .icon(I::Plus)
-                .outline()
+                .menu_item(tr("上移"))
+                .icon(I::ArrowUp)
+                .disabled(idx == 0)
                 .clicked()
             {
-                item.additions.push((String::new(), String::new(), true));
+                result = Some((idx, Some(idx - 1)));
             }
+            if ui
+                .menu_item(tr("下移"))
+                .icon(I::ArrowDown)
+                .disabled(idx + 1 == len)
+                .clicked()
+            {
+                result = Some((idx, Some(idx + 1)));
+            }
+            ui.menu_separator();
+        }
+        if ui.menu_item(remove).icon(I::Trash).danger().clicked() {
+            result = Some((idx, None));
+        }
+    });
+    result
+}
+fn apply_row_action<T>(rows: &mut Vec<T>, action: Option<(usize, Option<usize>)>) {
+    match action {
+        Some((idx, Some(next))) => rows.swap(idx, next),
+        Some((idx, None)) => {
+            rows.remove(idx);
+        }
+        None => {}
+    }
+}
+fn website_fields(ui: &mut Ui<'_>, rows: &mut crate::item_fields::Rows) {
+    use crate::{item_fields::Website, lang::tr};
+    let rules = [
+        (None, tr("預設（同源）")),
+        (Some(0), tr("基礎網域")),
+        (Some(1), tr("主機")),
+        (Some(3), tr("完全符合")),
+        (Some(5), tr("永不符合")),
+        (Some(2), tr("開頭符合")),
+        (Some(4), tr("正規表示式")),
+    ];
+    ui.column().w_fill().gap(6).children(|ui| {
+        let mut add = false;
+        ui.row().items_center().w_fill().children(|ui| {
+            small(ui, tr("網站"));
+            ui.spacer();
+            add = ui
+                .button(tr("新增網站"))
+                .small()
+                .icon(I::Plus)
+                .ghost()
+                .clicked();
         });
-    (save, cancel)
+        if add || rows.websites.is_empty() {
+            rows.websites.push(Website::new("", None));
+        }
+        let len = rows.websites.len();
+        let mut action = None;
+        for (idx, site) in rows.websites.iter_mut().enumerate() {
+            ui.key(site.id, |ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    let input = ui
+                        .text_input(&mut site.text)
+                        .icon(I::Globe)
+                        .placeholder(if site.mode == Some(4) {
+                            tr("正規表示式")
+                        } else {
+                            "https://"
+                        })
+                        .aria_label(tr("網站"))
+                        .w_fill()
+                        .response();
+                    if add && idx + 1 == len {
+                        ui.focus(&input);
+                    }
+                    ui.select(&mut site.mode, &rules)
+                        .aria_label(tr("匹配規則"))
+                        .w(166);
+                    if let Some(a) = row_actions(ui, idx, len, tr("網站操作"), tr("移除網站"))
+                    {
+                        action = Some(a);
+                    }
+                })
+            });
+        }
+        apply_row_action(&mut rows.websites, action);
+        if rows.websites.iter().any(|s| s.mode == Some(4)) {
+            small(ui, tr("正規表示式會比對完整網址，請限制允許的主機。"));
+        }
+    });
 }
 
 fn generator(
@@ -1405,7 +1779,7 @@ fn generator(
     if g.value.is_empty() && (g.mode != Mode::Password || g.groups.contains(&true)) {
         g.roll();
     }
-    ui.scroll().fill().gap(18).p(12).children(|ui| {
+    ui.scroll().fill().gap(18).p(12).pb(52).children(|ui| {
         ui.title(tr("密碼產生器"));
         let before = g.mode;
         ui.segmented(&mut g.mode)
@@ -1596,9 +1970,6 @@ fn file_picker(ui: &mut Ui<'_>, form: &mut local::Form) {
             form.path.set_extension("kdbx");
         }
     }
-    if let Some(p) = ui.file_dialog_result("keyfile").and_then(|a| a.first()) {
-        form.keyfile = p.clone();
-    }
     if ui
         .button(if form.create {
             crate::lang::tr("選擇儲存位置")
@@ -1622,6 +1993,13 @@ fn file_picker(ui: &mut Ui<'_>, form: &mut local::Form) {
             .text_sm()
             .w_fill()
             .truncate();
+    }
+    keyfile_picker(ui, form);
+}
+pub(crate) fn keyfile_picker(ui: &mut Ui<'_>, form: &mut local::Form) {
+    use cpui::FileDialog;
+    if let Some(p) = ui.file_dialog_result("keyfile").and_then(|a| a.first()) {
+        form.keyfile = p.clone();
     }
     ui.row().items_center().w_fill().gap(8).children(|ui| {
         if ui
@@ -1888,7 +2266,7 @@ fn files(
                 ui.row()
                     .w_fill()
                     .px(8)
-                    .h(39)
+                    .h(34)
                     .gap(6)
                     .items_center()
                     .rounded(6)
@@ -2056,7 +2434,7 @@ fn passkey_dialog(
                         }
                     }
                     if count == 0 {
-                        small(ui, crate::lang::tr("目前分頁沒有符合網站要求的通行金鑰"));
+                        small(ui, crate::lang::tr("目前保險庫沒有符合網站要求的通行金鑰"));
                     }
                 });
             }

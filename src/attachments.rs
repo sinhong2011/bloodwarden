@@ -23,6 +23,134 @@ pub enum Prompt {
     Rename(String, String),
     Remove(String),
 }
+#[derive(Debug)]
+pub struct PartialSave;
+impl std::fmt::Display for PartialSave {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::lang::tr(
+            "項目已儲存，附件未全部確認。請重新同步並檢查附件。",
+        ))
+    }
+}
+
+// The first N rows correspond to the original N attachments. Keep removed
+// originals in place so undo and server-side deletes always use the same ID.
+#[derive(Clone, PartialEq)]
+pub struct Row {
+    pub name: String,
+    pub rename_from: Option<String>,
+    pub removed: bool,
+    pub file: Option<Chosen>,
+}
+#[derive(Clone, PartialEq)]
+pub struct Chosen {
+    pub path: PathBuf,
+    pub len: u64,
+    modified: std::time::SystemTime,
+}
+impl Row {
+    pub fn existing(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            removed: false,
+            file: None,
+            rename_from: None,
+        }
+    }
+    pub fn choose(path: PathBuf) -> Result<Self> {
+        let meta = path.symlink_metadata()?;
+        ensure!(meta.is_file(), "請選取一般檔案");
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("附件名稱無效")?
+            .to_owned();
+        Ok(Self {
+            name,
+            removed: false,
+            file: Some(Chosen {
+                path,
+                len: meta.len(),
+                modified: meta.modified()?,
+            }),
+            rename_from: None,
+        })
+    }
+}
+pub struct Prepared<'a> {
+    pub index: usize,
+    pub name: &'a str,
+    pub data: Option<Zeroizing<Vec<u8>>>,
+    pub removed: bool,
+}
+const LIMIT: u64 = 64 * 1024 * 1024;
+pub fn invalid(item: &crate::Item) -> Option<&'static str> {
+    let mut seen = std::collections::HashSet::new();
+    let mut budget = LIMIT;
+    for (idx, row) in item.staged_files.iter().enumerate() {
+        if row.removed {
+            continue;
+        }
+        let changed =
+            row.file.is_some() || item.attachments.get(idx).is_none_or(|a| a.0 != row.name);
+        if changed && !safe_name(&row.name) {
+            return Some("附件名稱無效");
+        }
+        if !seen.insert(&row.name)
+            || (changed
+                && item
+                    .attachments
+                    .iter()
+                    .enumerate()
+                    .any(|(j, a)| j != idx && a.0 == row.name))
+        {
+            return Some("已有同名附件");
+        }
+        if let Some(file) = &row.file {
+            if file.len > budget {
+                return Some("附件總大小超過 64 MiB");
+            }
+            budget -= file.len;
+        }
+    }
+    None
+}
+pub fn prepare(item: &crate::Item) -> Result<Vec<Prepared<'_>>> {
+    if let Some(msg) = invalid(item) {
+        anyhow::bail!(msg);
+    }
+    let mut changes = Vec::new();
+    for (index, row) in item.staged_files.iter().enumerate() {
+        let original = item.attachments.get(index);
+        let data = if row.removed {
+            ensure!(original.is_some(), "找不到附件");
+            None
+        } else if let Some(file) = &row.file {
+            let mut bytes = Zeroizing::new(Vec::new());
+            ensure!(file.path.symlink_metadata()?.is_file(), "請選取一般檔案");
+            let mut f = File::open(&file.path).context("無法開啟附件")?;
+            ensure!(f.metadata()?.is_file(), "請選取一般檔案");
+            (&mut f).take(file.len + 1).read_to_end(&mut bytes)?;
+            ensure!(
+                bytes.len() as u64 == file.len && f.metadata()?.modified()? == file.modified,
+                "附件已變更，請重新選取"
+            );
+            Some(bytes)
+        } else {
+            if original.context("找不到附件")?.0 == row.name {
+                continue;
+            }
+            None
+        };
+        changes.push(Prepared {
+            index,
+            name: &row.name,
+            data,
+            removed: row.removed,
+        });
+    }
+    Ok(changes)
+}
 pub fn safe_name(name: &str) -> bool {
     let stem = name
         .split('.')
@@ -128,9 +256,73 @@ pub fn modify(db: &mut Database, id: Uuid, action: Operation) -> Result<()> {
 }
 
 #[cfg(test)]
+pub fn staged_roundtrip(
+    v: &crate::Vault,
+    apply: impl Fn(&crate::Vault, crate::Change) -> Result<(crate::Vault, Option<Uuid>)>,
+    created: &mut Option<Uuid>,
+) -> Result<()> {
+    use crate::{Change, Item};
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("test.bin");
+    std::fs::write(&path, [0, 7, 255])?;
+    let mut i = Item::new();
+    i.name = format!("Attachment test {}", Uuid::new_v4());
+    let row = Row::choose(path.clone())?;
+    i.staged_files = vec![row.clone(), row];
+    ensure!(prepare(&i).is_err());
+    i.staged_files[1].name = "second.bin".into();
+    let (v, id) = apply(v, Change::Save(Box::new(i)))?;
+    *created = id;
+    let id = id.context("missing id")?;
+    let mut i = v.get(id).context("missing created item")?.clone();
+    ensure!(i.attachments.len() == 2);
+    std::fs::write(&path, [9, 1])?;
+    for (name, _) in &i.attachments {
+        i.staged_files.push(if name == "test.bin" {
+            Row::choose(path.clone())?
+        } else {
+            Row::existing("renamed.bin")
+        });
+    }
+    let (v, _) = apply(&v, Change::Save(Box::new(i)))?;
+    let mut i = v.get(id).context("missing edit")?.clone();
+    ensure!(i.attachments.len() == 2 && i.attachments.iter().any(|a| a.0 == "renamed.bin"));
+    let dest = tmp.path().join("out.bin");
+    apply(
+        &v,
+        Change::Files(id, Operation::Export("test.bin".into(), dest.clone())),
+    )?;
+    ensure!(std::fs::read(dest)? == [9, 1]);
+    i.staged_files = i
+        .attachments
+        .iter()
+        .map(|a| Row {
+            removed: true,
+            ..Row::existing(&a.0)
+        })
+        .collect();
+    let (v, _) = apply(&v, Change::Save(Box::new(i)))?;
+    ensure!(v.get(id).unwrap().attachments.is_empty());
+    Ok(())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Change, local::Form};
+    #[test]
+    fn staged_keepass() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("staged.kdbx");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/external.kdbx"))?;
+        let (s, v) = Form {
+            path,
+            write: true,
+            ..Default::default()
+        }
+        .open(Zeroizing::new("test-interop".into()))?;
+        staged_roundtrip(&v, |v, c| s.apply(v, c), &mut None)
+    }
     #[test]
     fn external_attachments() -> Result<()> {
         let temp = tempfile::tempdir()?;

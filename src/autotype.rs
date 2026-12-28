@@ -76,6 +76,16 @@ impl Window {
                 | "msedgewebview2"
         ) || class(self.root as HWND).starts_with("chrome_widgetwin")
     }
+    pub fn shell(&self) -> bool {
+        self.name().eq_ignore_ascii_case("explorer")
+            && matches!(
+                class(self.root as HWND).as_str(),
+                "shell_traywnd"
+                    | "shell_secondarytraywnd"
+                    | "notifyiconoverflowwindow"
+                    | "toplevelwindowforoverflowxamlisland"
+            )
+    }
     fn title(&self) -> String {
         let mut buf = [0u16; 512];
         let len = unsafe { GetWindowTextW(self.root as HWND, buf.as_mut_ptr(), 512) };

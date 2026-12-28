@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cwarden</title>
+<link rel="icon" href="icon32.png">
+<style>
+  :root{color-scheme:dark;background:#1b1b20;color:#f5f5f7;font:15px/1.5 "Segoe UI",sans-serif}
+  body{margin:clamp(28px,9vh,104px) auto;padding:0 22px;max-width:560px}
+  header,li,footer{display:flex;align-items:center;gap:12px}
+  header{font-weight:600}h1{font-size:25px;letter-spacing:-.4px;margin:28px 0 6px}
+  h2,label{display:block;font-size:14px;font-weight:600;margin:24px 0 8px}
+  p{margin:0;color:#b8b8c2}textarea,button{font:inherit;color:inherit}
+  textarea,ul{background:#ffffff0d;border:1px solid #ffffff16;border-radius:12px}
+  textarea{box-sizing:border-box;padding:12px 14px;width:100%;resize:vertical;line-height:1.75}
+  textarea:focus-visible,button:focus-visible{outline:2px solid #8faac9;outline-offset:2px}
+  button{border:0;padding:8px 15px;border-radius:9px;background:#38587c;cursor:pointer;white-space:nowrap}
+  button:hover{background:#456c93}button:disabled{opacity:.6;cursor:default}
+  footer{justify-content:space-between;margin-top:10px;font-size:14px}
+  ul{padding:0 14px;margin:0}li{padding:10px 0;justify-content:space-between;overflow-wrap:anywhere}
+  li+li{border-top:1px solid #ffffff16}li button{font-size:14px;background:transparent;color:#d0d0db}
+  li button:hover{background:#ffffff10}#status{font-size:13px}
+</style>
+<header><img width="26" height="26" src="icon32.png" alt="">Cwarden</header>
+<main>
+  <h1></h1><p id="intro"></p>
+  <form>
+    <label for="hosts"></label>
+    <textarea rows="3" id="hosts" placeholder="login.example.com" spellcheck="false" required></textarea>
+    <footer><p role="status" id="status"></p><button id="enable" disabled></button></footer>
+  </form>
+  <h2></h2><ul></ul>
+</main>
+<script src="sites.js"></script>
+</html>

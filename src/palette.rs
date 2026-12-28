@@ -1,4 +1,11 @@
 use super::*;
+mod popover;
+mod query;
+mod quick;
+mod secret;
+#[cfg(test)]
+mod tests;
+mod tray_cards;
 use crate::{
     autotype::{Native, Part},
     lang::tr,
@@ -25,6 +32,104 @@ impl Context {
     }
 }
 use cpui::{IconName as I, Key};
+#[test]
+fn prefill_recognizes_origins_and_skips_filters() {
+    for text in [
+        "",
+        "> login",
+        "has:attachment",
+        "work type:note",
+        "#private",
+        "IS:weak",
+        "https://alice:secret@example.org/",
+        "ftp://files.example.org",
+        "https://",
+    ] {
+        assert!(LoginPrefill::parse(text).is_none());
+    }
+    for text in [
+        "www.Example.org",
+        "http://www.example.org/reset?x=1#fragment",
+    ] {
+        let draft = LoginPrefill::parse(text).unwrap();
+        assert_eq!(draft.name, "example.org");
+        assert_eq!(draft.uri.as_deref(), Some("https://www.example.org"));
+    }
+    for text in ["Alice Smith", "alice@example.org", "公司帳號"] {
+        let draft = LoginPrefill::parse(text).unwrap();
+        assert_eq!(draft.name, text);
+        assert!(draft.uri.is_none());
+    }
+}
+#[derive(Clone)]
+pub(crate) struct LoginPrefill {
+    pub name: String,
+    uri: Option<String>,
+}
+impl LoginPrefill {
+    pub fn parse(query: &str) -> Option<Self> {
+        let text = query.trim();
+        if text.is_empty()
+            || text.starts_with('>')
+            || text.len() > 2048
+            || text.contains(char::is_control)
+            || text.split_whitespace().any(|word| {
+                let token = word.to_ascii_lowercase();
+                token.starts_with('#')
+                    || ["has:", "is:", "type:", "vault:", "folder:", "in:"]
+                        .iter()
+                        .any(|p| token.starts_with(p))
+            })
+        {
+            return None;
+        }
+        let explicit = text.contains("://");
+        if text.contains('@') && !explicit && text.contains(':') {
+            return None;
+        }
+        if !explicit
+            && (text.contains(char::is_whitespace)
+                || text.contains('@')
+                || !text.split(['/', '?', '#']).next()?.contains('.'))
+        {
+            return (text.chars().count() <= 200).then(|| Self {
+                name: text.into(),
+                uri: None,
+            });
+        }
+        // A pasted sign-in link may contain a reset token. Keep only its origin.
+        let mut url = if explicit {
+            reqwest::Url::parse(text).ok()?
+        } else {
+            reqwest::Url::parse(&format!("https://{text}")).ok()?
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || text.contains('\\')
+        {
+            return None;
+        }
+        url.set_scheme("https").ok()?;
+        let host = url.host_str()?;
+        if !explicit && host.rsplit('.').next()?.len() < 2 && url.domain().is_some() {
+            return None;
+        }
+        Some(Self {
+            name: host.strip_prefix("www.").unwrap_or(host).into(),
+            uri: Some(url.origin().ascii_serialization()),
+        })
+    }
+    pub fn start(self, browser: &mut Browser) {
+        browser.create_kind(1);
+        if let Some(item) = &mut browser.draft {
+            item.name = self.name;
+            if let Some(uri) = self.uri {
+                item.data.insert("uri", uri);
+            }
+        }
+    }
+}
 pub fn window() -> cpui::Window {
     cpui::Window::named("command-palette")
 }
@@ -34,6 +139,7 @@ pub fn options(logo: Bitmap) -> Options {
         .centered()
         .resizable(false)
         .decorations(false)
+        .transparent(true)
         .skip_taskbar(true)
         .always_on_top(true)
         .focused(true)
@@ -41,7 +147,14 @@ pub fn options(logo: Bitmap) -> Options {
 }
 #[derive(Default)]
 pub struct Palette {
-    pub floating: bool,
+    pub anchor: Option<(i32, i32)>,
+    site: Option<bridge::Site>,
+    saving: bool,
+    saved_at: Option<Instant>,
+    shelf: u8,
+    unlock: popover::Unlock,
+    actions: Option<(usize, Uuid, usize)>,
+    large: bool,
     pub fill_only: bool,
     pub context: Option<Context>,
     failed: bool,
@@ -49,10 +162,26 @@ pub struct Palette {
     focus_requested: bool,
     shortcuts: bool,
     query: String,
+    generated: Option<secret::Generated>,
     selected: usize,
 }
 #[derive(Clone)]
 enum Target {
+    Site(Uuid),
+    Developer,
+    Send,
+    Dismiss,
+    Visit(usize, Uuid),
+    Quit,
+    Actions(usize, Uuid),
+    Run(usize, Uuid, item_menu::Command),
+    Custom(usize, Uuid, usize),
+    Large,
+    Generator,
+    Complete(String),
+    CopyGenerated,
+    SaveGenerated,
+    Settings,
     Page(Page),
     Audit(health::Filter),
     Item(usize, Uuid),
@@ -64,6 +193,8 @@ enum Target {
     Sync,
     Lock,
     Add,
+    Create(u8),
+    FromSearch(LoginPrefill),
     Tab,
     Tabs,
     Hide,
@@ -77,13 +208,54 @@ struct Row {
     score: u32,
 }
 impl Cwarden {
+    pub(crate) fn tray_open(&self) -> bool {
+        self.palette.as_ref().is_some_and(|p| p.anchor.is_some())
+    }
+    pub(crate) fn tray_saving(&self) -> bool {
+        self.palette.as_ref().is_some_and(|p| p.saving)
+    }
+    pub(crate) fn tray_idle(&self) -> bool {
+        self.palette.as_ref().is_some_and(|p| {
+            p.anchor.is_some()
+                && !p.saving
+                && p.actions.is_none()
+                && p.generated.is_none()
+                && !p.shortcuts
+                && p.query.is_empty()
+        })
+    }
+    pub(crate) fn open_tray(
+        &mut self,
+        app: &mut cpui::AppControl<'_>,
+        anchor: (i32, i32),
+        foreground: Option<autotype::Window>,
+    ) {
+        self.browser.reveal = false;
+        let site = foreground.and_then(|w| self.bridge.site(w, &self.connection.as_ref()?.vault));
+        self.palette = Some(Palette {
+            anchor: Some(anchor),
+            site,
+            ..Default::default()
+        });
+        app.open_window(
+            window(),
+            options(self.logo.clone()).size(400, if self.locked { 178 } else { 320 }),
+        );
+    }
     pub fn floating(&self) -> bool {
-        self.palette.as_ref().is_some_and(|p| p.floating)
+        self.palette.is_some()
+    }
+    pub(crate) fn dismiss_palette(&mut self) {
+        if self.palette.take().is_some_and(|p| p.unlock.waiting) && self.locked {
+            // Drop the receiver so a late authentication result cannot unlock a dismissed panel.
+            self.pending = None;
+        }
     }
     pub fn floating_ui(&mut self, ui: &mut Ui<'_>) {
-        if let Some(panel) = &mut self.palette
-            && panel.floating
-        {
+        if self.pending.is_some() {
+            self.poll(ui);
+        }
+        if let Some(panel) = &mut self.palette {
             // The tray owner is on another thread. Ask for focus once the
             // palette itself has a native window, never on subsequent redraws.
             if !std::mem::replace(&mut panel.focus_requested, true) && !ui.window_focused() {
@@ -99,15 +271,15 @@ impl Cwarden {
                 {
                     self.last = Instant::now();
                 }
-            } else if panel.focused {
-                self.palette = None;
+            } else if panel.focused && !panel.unlock.hello && !self.dev.ssh_verifying() {
+                self.dismiss_palette();
                 ui.close_window();
                 return;
             }
             if ui.shortcut_pressed(Shortcut::command('l')) {
                 self.lock();
             } else if ui.shortcut_pressed(Shortcut::command('k')) {
-                self.palette = None;
+                self.dismiss_palette();
             } else {
                 ui.key(self.epoch, |ui| self.command_menu(ui));
             }
@@ -118,10 +290,16 @@ impl Cwarden {
     }
     pub fn open_palette(&mut self) {
         if self.idle() {
-            self.tab_list = false;
             self.browser.reveal = false;
             self.palette = Some(Palette::default());
-            self.epoch += 1;
+        }
+    }
+    pub fn toggle_palette(&mut self, ui: &mut Ui<'_>) {
+        if self.palette.is_some() {
+            self.dismiss_palette();
+        } else if self.idle() {
+            self.open_palette();
+            ui.open_window(window(), options(self.logo.clone()));
         }
     }
     pub fn fill_context(&self) -> Option<Context> {
@@ -181,6 +359,23 @@ impl Cwarden {
         }
     }
     fn options(&self, q: &str, panel: &Palette) -> Vec<Row> {
+        let commands_only = !panel.fill_only && panel.context.is_none() && q.starts_with('>');
+        let q = if commands_only {
+            q[1..].trim_start()
+        } else {
+            q
+        };
+        let accounts = self.search_accounts(panel);
+        let mut scopes = if commands_only {
+            query::Query::default()
+        } else {
+            query::Query::parse(q, &accounts)
+        };
+        let q = if commands_only {
+            q
+        } else {
+            scopes.text.as_str()
+        };
         let mut rows = vec![];
         let mut add = |title: &str, keys: &str, icon, target| {
             let label = tr(title);
@@ -199,11 +394,39 @@ impl Cwarden {
             }
         };
         let editing = self.browser.editing();
+        let writable = self
+            .connection
+            .as_ref()
+            .is_some_and(|c| !c.session.offline())
+            && self.can_switch()
+            && !self.locked
+            && !self.watch.stale
+            && !self.watch.checking;
+        let create = writable
+            && !scopes.scoped
+            && panel.generated.is_none()
+            && !panel.fill_only
+            && panel.context.is_none()
+            && (commands_only || !q.is_empty());
         if editing {
             add("繼續編輯", "Esc", I::FileText, Target::Resume);
         } else if let Some(c) = &self.connection {
-            if !c.session.offline() && !self.watch.stale {
+            if writable {
                 add("新增項目", "Ctrl+N", I::Plus, Target::Add);
+                if create {
+                    for kind in sidebar::available_kinds(c.vault.local) {
+                        add(
+                            sidebar::new_label(kind),
+                            match kind {
+                                1 => "Ctrl+N",
+                                2 => "Ctrl+Shift+N",
+                                _ => "",
+                            },
+                            view::kind_icon(kind),
+                            Target::Create(kind),
+                        );
+                    }
+                }
             }
             if self.can_sync() {
                 add("立即同步", "Ctrl+R", I::Refresh, Target::Sync);
@@ -229,7 +452,7 @@ impl Cwarden {
                 }
             }
             add("附件", "", I::Paperclip, Target::Page(Page::Files));
-            add("設定", "", I::Gear, Target::Page(Page::Integrations));
+            add("設定", "", I::Gear, Target::Settings);
             add("鎖定所有保險庫", "Ctrl+L", I::Lock, Target::Lock);
         }
         if !editing && self.connection.is_none() {
@@ -263,22 +486,40 @@ impl Cwarden {
         if self.desktop.tray.is_some() {
             add("隱藏到系統匣", "Ctrl+H", I::Minus, Target::Hide);
         }
-        if panel.fill_only {
+        if scopes.scoped || panel.fill_only {
             rows.clear();
-            if panel.context.is_none() {
+            if panel.fill_only && panel.context.is_none() {
                 return rows;
             }
         }
-        if !editing && (!q.is_empty() || panel.context.is_some()) && self.connection.is_some() {
+        rows.append(&mut scopes.suggestions);
+        if let Some(g) = &panel.generated
+            && !g.value.is_empty()
+        {
+            rows.insert(0, g.row());
+        }
+        if !commands_only
+            && !editing
+            && (scopes.scoped || !q.is_empty() || panel.context.is_some())
+            && self.connection.is_some()
+        {
             let query = Browser {
                 search: q.into(),
                 ..Default::default()
             };
-            let mut collect = |idx: usize, c: &Connection, account: &str| {
-                if panel.context.is_some() && !self.can_fill_from(idx) {
-                    return;
+            for (idx, account, vault) in accounts {
+                if scopes.account.is_some_and(|n| n != idx) {
+                    continue;
                 }
-                for (mut score, i) in query.ranked(&c.vault) {
+                let folders = scopes.folder_ids(vault);
+                for (mut score, i) in query.rank_items(vault, false) {
+                    if scopes.kind.is_some_and(|k| k != i.kind)
+                        || folders
+                            .as_ref()
+                            .is_some_and(|ids| !ids.contains(i.folder.as_str()))
+                    {
+                        continue;
+                    }
                     let target = if let Some(ctx) = &panel.context {
                         if i.kind != 1 || i.get("password").is_empty() {
                             continue;
@@ -293,7 +534,7 @@ impl Cwarden {
                             Context::Browser(_) | Context::Request(_) => continue,
                             Context::App(app) => app.rank(i),
                         };
-                        if rank == 0 && q.is_empty() && !panel.fill_only {
+                        if rank == 0 && q.is_empty() && !scopes.scoped && !panel.fill_only {
                             continue;
                         }
                         score = score.saturating_add(if q.is_empty() {
@@ -314,31 +555,41 @@ impl Cwarden {
                     rows.push(Row {
                         title: i.name.clone(),
                         detail,
-                        icon: if panel.context.is_some() {
-                            I::Key
-                        } else {
-                            I::FileText
-                        },
+                        icon: view::kind_icon(i.kind),
                         target,
                         score,
                     });
                 }
-            };
-            if let Some(c) = &self.connection {
-                collect(self.index, c, &self.email);
             }
-            for (i, tab) in self.tabs.iter().enumerate() {
-                if let Some(c) = &tab.connection
-                    && !tab.locked
-                {
-                    collect(i + usize::from(i >= self.index), c, &tab.email);
-                }
-            }
+        }
+        if create
+            && !commands_only
+            && !rows.iter().any(|r| matches!(r.target, Target::Item(..)))
+            && let Some(prefill) = LoginPrefill::parse(q)
+        {
+            rows.push(Row {
+                title: crate::lang::localized!(
+                    "新增登入資料「{}」",
+                    "New Login “{}”",
+                    prefill.name
+                ),
+                detail: prefill
+                    .uri
+                    .clone()
+                    .filter(|uri| uri.chars().count() <= 36)
+                    .unwrap_or_default(),
+                icon: I::Plus,
+                target: Target::FromSearch(prefill),
+                score: 0,
+            });
         }
         rows.sort_by_key(|r| std::cmp::Reverse(r.score));
         rows
     }
     fn palette_item(&self, index: usize, id: Uuid) -> Option<&Item> {
+        if self.locked || self.connection.is_none() || self.browser.editing() {
+            return None;
+        }
         let c = if index == self.index {
             self.connection.as_ref()?
         } else {
@@ -356,25 +607,64 @@ impl Cwarden {
     }
     pub fn command_menu(&mut self, ui: &mut Ui<'_>) {
         let mut state = self.palette.take().unwrap();
+        if self.locked && !state.unlock.commands {
+            self.panel_unlock(ui, state);
+            return;
+        }
+        if state.unlock.waiting {
+            state.unlock = Default::default();
+            state.focus_requested = false;
+            state.focused = false;
+            ui.focus_window();
+        }
+        if state.actions.is_some() {
+            let target = self.quick_menu(ui, &mut state);
+            if state.actions.is_none() {
+                self.epoch += 1;
+            }
+            self.run_palette(ui, state, target);
+            return;
+        }
+        if state.anchor.is_some() && state.generated.is_none() {
+            if self.dev.ssh_pending() {
+                state.resize(ui, 480, self.dev.ssh_height());
+                self.approval_ui(ui);
+                if self.dev.ssh_pending() {
+                    self.palette = Some(state);
+                }
+                return;
+            }
+            if self.bridge.saving() || state.saving {
+                self.tray_save(ui, state);
+                return;
+            }
+            let target = self.tray_menu(ui, &mut state);
+            self.run_palette(ui, state, target);
+            return;
+        }
         if ui.key_pressed(Key::Escape) {
+            if state.anchor.is_some() {
+                state.generated = None;
+                state.query.clear();
+                self.palette = Some(state);
+            }
             self.epoch += 1;
             return;
         }
         if state.shortcuts {
             let mut done = false;
-            if state.floating && (ui.window_size().1 - 622.).abs() > 1. {
+            if (ui.window_size().1 - 622.).abs() > 1. {
                 ui.set_window_size(615, 622);
             }
             let surface = ui.theme().surface;
+            let border = ui.theme().border;
             ui.column().fill().items_center().children(|ui| {
-                if !state.floating {
-                    ui.row().h(55);
-                }
                 ui.column()
-                    .w(615)
+                    .fill()
                     .gap(10)
                     .p(18)
-                    .rounded(8)
+                    .rounded(frame::RADIUS)
+                    .border(1, border)
                     .bg(surface)
                     .children(|ui| {
                         self.desktop.keys.settings(ui, self.desktop.tray.as_ref());
@@ -413,13 +703,10 @@ impl Cwarden {
         }
         let t = ui.theme();
         ui.column().fill().items_center().children(|ui| {
-            if !state.floating {
-                ui.row().h(68);
-            }
             ui.column()
-                .w(614)
+                .fill()
                 .bg(t.surface)
-                .rounded(8)
+                .rounded(frame::RADIUS)
                 .border(1, t.border)
                 .gap(3)
                 .p(10)
@@ -444,11 +731,16 @@ impl Cwarden {
                             "Ctrl+Shift+Enter",
                         ),
                     ];
+                    // The focused search input claims Enter before shortcut_pressed.
+                    // Preserve modifiers before take_key removes named shortcuts.
                     let copy = actions
                         .iter()
-                        .find(|(_, shortcut, _, _)| ui.shortcut_pressed(*shortcut))
+                        .find(|(_, shortcut, _, _)| ui.input().shortcuts.contains(shortcut))
                         .map(|a| a.0);
                     let enter = ui.take_key(Key::Enter);
+                    let tab = ui.take_key(Key::Tab);
+                    let right = ui.take_key(Key::Right);
+                    let reroll = ui.shortcut_pressed(Shortcut::command('r'));
                     let down = ui.take_key(Key::Down);
                     let up = ui.take_key(Key::Up);
                     let search = ui
@@ -462,7 +754,7 @@ impl Cwarden {
                             ui.icon(I::Search).size(16).text_color(t.muted_foreground);
                             ui.text_input(&mut state.query)
                                 .unframed()
-                                .placeholder(tr(if state.fill_only{"搜尋登入帳號"}else{"搜尋命令或項目"}))
+                                .placeholder(tr(if state.fill_only {"搜尋登入帳號"} else if self.locked || self.connection.is_none() || self.browser.editing() {"搜尋項目或輸入 > 查找命令"} else {"搜尋項目、#資料夾、@帳戶、type: 或 > 命令"}))
                                 .aria_label(tr("命令面板"))
                                 .w_fill()
                                 .large()
@@ -484,13 +776,12 @@ impl Cwarden {
                             ui.text(&label).text_sm().muted().w_fill().truncate().tooltip(&label);
                         });
                     }
-                    let rows = if expired || state.failed {vec![]}else{self.options(state.query.trim(),&state)};
-                    if state.floating {
-                        let height = (94 + if filling{31}else{0} + 37 * rows.len().clamp(1, 8)) as f32;
-                        if (ui.window_size().1 - height).abs() > 1. {
-                            ui.set_window_size(614, height);
-                        }
-                    }
+                    let allow_generate = self.connection.is_some() && !self.locked && self.can_switch() && !expired && !state.failed;
+                    let allow_save = allow_generate && !self.watch.stale && !self.watch.checking && self.connection.as_ref().is_some_and(|c| !c.session.offline());
+                    state.refresh_secret(&self.browser.generator,allow_generate,reroll);
+                    let rows = if expired || state.failed {vec![]}else{self.options(state.query.trim_start(),&state)};
+                    let height = (94 + if filling{31}else{0} + 37 * rows.len().clamp(1, 8)) as f32;
+                    state.resize(ui,614,height as i32);
                     if down {
                         state.selected += 1;
                     }
@@ -504,11 +795,14 @@ impl Cwarden {
                         state.selected = state.selected.saturating_sub(1);
                     }
                     state.selected = state.selected.min(rows.len().saturating_sub(1));
-                    if enter && copy.is_none() {
+                    if (tab || right) && let Some(Target::Item(index,id)|Target::Fill(index,id,_))=rows.get(state.selected).map(|r| &r.target) {
+                        chosen=Some(Target::Actions(*index,*id));
+                    }
+                    if (enter && copy.is_none() && !ui.input().command) || (tab && rows.get(state.selected).is_some_and(|r| matches!(r.target,Target::Complete(_)))) {
                         chosen = rows.get(state.selected).map(|r| r.target.clone());
                     }
                     if rows.is_empty() && (!filling || (state.context.is_some() && !expired && !state.failed)) {
-                        ui.text(tr("沒有符合的項目")).muted();
+                        ui.text(tr(if state.generated.is_some() {"請至少選擇一種字元"} else {"沒有符合的項目"})).muted();
                     }
                     let start = state.selected.saturating_sub(7);
                     for (idx, row) in rows.iter().enumerate().skip(start).take(8) {
@@ -530,7 +824,11 @@ impl Cwarden {
                                 } else {
                                     t.muted_foreground
                                 });
-                                ui.text(&row.title).w_fill().truncate();
+                                if matches!(row.target,Target::CopyGenerated) && let Some(g)=&state.generated && g.reveal {
+                                    ui.text(g.value.as_str()).mono().w_fill().truncate();
+                                }else{
+                                    ui.text(&row.title).w_fill().truncate();
+                                }
                                 if !row.detail.is_empty() {
                                     ui.text(&row.detail).muted().text_sm().truncate();
                                 }
@@ -550,9 +848,29 @@ impl Cwarden {
                         .gap(6)
                         .w_fill()
                         .children(|ui| {
-                            if let Some(Target::Fill(index,id,_))=rows.get(state.selected).map(|r|&r.target) {
+                            let selected=rows.get(state.selected).map(|r|&r.target);
+                            if matches!(selected,Some(Target::Complete(_))){
+                                ui.text(crate::lang::localized!("Tab 補全    ↑↓ 選擇","Tab Complete    ↑↓ Select")).text_sm().muted();
+                            }else if matches!(selected,Some(Target::CopyGenerated)){
+                                if let Some(g)=&mut state.generated {
+                                    let hint=crate::lang::localized!("顯示或隱藏密碼","Show or hide password");
+                                    if ui.button(&hint).icon(if g.reveal {I::EyeOff}else{I::Eye}).icon_only().small().ghost().tooltip(&hint).clicked(){
+                                        g.reveal = !g.reveal;
+                                    }
+                                }
+                                if ui.button(format!("{}  Enter",tr("複製"))).small().ghost().clicked(){
+                                    chosen=Some(Target::CopyGenerated);
+                                }
+                                if ui.button(format!("{}  Ctrl+R",tr("重新產生"))).small().ghost().clicked(){
+                                    state.refresh_secret(&self.browser.generator,allow_generate,true);
+                                }
+                                if allow_save && (ui.button(format!("{}  Ctrl+Enter",tr("新增登入資料"))).small().ghost().clicked() || copy==Some("username") || (enter && ui.input().command && !ui.input().shift)){
+                                    chosen=Some(Target::SaveGenerated);
+                                }
+                            }else if let Some(Target::Fill(index,id,_))=selected {
                                 let password_only=matches!(&state.context,Some(Context::App(app)) if app.password_only());
                                 ui.text(tr(if password_only{"Enter 填入密碼"}else{"Enter 填入"})).text_sm().muted();
+                                if quick::actions_button(ui){chosen=Some(Target::Actions(*index,*id));}
                                 if matches!(state.context,Some(Context::App(_))) && !password_only {
                                     for (field,key,label,part) in [
                                         ("username","Ctrl+Enter","只填帳號",Part::Username),
@@ -567,6 +885,7 @@ impl Cwarden {
                                 && let Some(item) = self.palette_item(*index, *id)
                             {
                                 ui.text(tr("Enter 開啟")).text_sm().muted();
+                                if quick::actions_button(ui){chosen=Some(Target::Actions(*index,*id));}
                                 for (field, _, label, hint) in actions {
                                     if !item.get(field).is_empty()
                                         && (ui
@@ -580,6 +899,8 @@ impl Cwarden {
                                         chosen = Some(Target::Copy(*index, *id, field));
                                     }
                                 }
+                            } else if state.query.is_empty() && allow_generate && !filling {
+                                ui.text(crate::lang::localized!("↑↓ 選擇    Enter 執行    gen 24 產生密碼    words 5 產生片語","↑↓ Select    Enter Run    gen 24 Password    words 5 Passphrase")).text_sm().muted();
                             } else {
                                 ui.text(tr(if rows.is_empty(){"Esc 關閉"}else{"↑↓ 選擇     Enter 執行     Esc 關閉"}))
                                     .muted()
@@ -600,27 +921,107 @@ impl Cwarden {
                         });
                 });
         });
+        self.run_palette(ui, state, chosen);
+    }
+    fn run_palette(&mut self, ui: &mut Ui<'_>, mut state: Palette, chosen: Option<Target>) {
         let Some(target) = chosen else {
             self.palette = Some(state);
             return;
         };
         self.epoch += 1;
-        if state.floating
-            && matches!(
-                target,
-                Target::Page(_)
-                    | Target::Audit(_)
-                    | Target::Item(..)
-                    | Target::Tab
-                    | Target::Tabs
-                    | Target::Add
-                    | Target::Resume
-            )
-        {
+        if matches!(
+            target,
+            Target::Page(_)
+                | Target::Audit(_)
+                | Target::Item(..)
+                | Target::Tab
+                | Target::Tabs
+                | Target::Add
+                | Target::Create(_)
+                | Target::FromSearch(_)
+                | Target::SaveGenerated
+                | Target::Send
+                | Target::Run(..)
+                | Target::Resume
+        ) {
+            self.tab_list = false;
             ui.open_window(cpui::Window::MAIN, Options::new("Cwarden"));
         }
         match target {
+            Target::Developer => {
+                self.settings_tab = settings::Pane::Developer;
+                self.open_settings(ui);
+            }
+            Target::Site(id) => {
+                if !state.site.take().is_some_and(|site| {
+                    self.fill(&Context::Browser(site), self.index, id, Part::Login)
+                }) {
+                    state.failed = true;
+                    self.palette = Some(state);
+                }
+            }
+            Target::Send => {
+                self.browser.cloud = Some(cloud_ui::Panel::new(cloud_ui::Screen::Compose))
+            }
+            Target::Dismiss => {}
+            Target::Quit => {
+                if self.can_switch() {
+                    self.lock();
+                    ui.quit();
+                }
+            }
+            Target::Visit(index, id) => {
+                if let Some(url) = self.palette_item(index, id).and_then(item_menu::website) {
+                    review::open_guide(&url);
+                }
+            }
+            Target::Generator => {
+                state.query = "gen".into();
+                state.selected = 0;
+                state.refresh_secret(&self.browser.generator, true, false);
+                self.palette = Some(state);
+            }
+            Target::Actions(index, id) => {
+                state.actions = Some((index, id, state.selected));
+                state.selected = 0;
+                self.palette = Some(state);
+            }
+            Target::Large => {
+                state.large = true;
+                self.palette = Some(state);
+            }
+            Target::Custom(index, id, n) => {
+                if let Some(value) = self
+                    .palette_item(index, id)
+                    .and_then(|i| i.custom.get(n))
+                    .map(|f| Zeroizing::new(f.1.clone()))
+                    && !self.clipboard.try_copy(ui, &value)
+                {
+                    self.palette = Some(state);
+                }
+            }
+            Target::Complete(text) => {
+                state.query = text;
+                state.selected = 0;
+                self.palette = Some(state);
+            }
+            Target::CopyGenerated => {
+                if let Some(g) = &state.generated
+                    && !self.clipboard.try_copy(ui, &g.value)
+                {
+                    self.palette = Some(state);
+                }
+            }
+            Target::SaveGenerated => {
+                if let Some(mut g) = state.generated {
+                    self.browser.create_kind(1);
+                    if let Some(draft) = &mut self.browser.draft {
+                        draft.data.insert("password", std::mem::take(&mut *g.value));
+                    }
+                }
+            }
             Target::Audit(filter) => self.browser.show_audit(filter, None),
+            Target::Settings => self.open_settings(ui),
             Target::Page(page) => {
                 self.browser.page = page;
                 self.browser.search.clear();
@@ -644,6 +1045,10 @@ impl Cwarden {
                 if let Some(item) = self.palette_item(index, id) {
                     let value = if field == "totp" {
                         tools::otp(item.get(field)).map(|v| v.0)
+                    } else if field == "notes" {
+                        Some(item.notes.clone())
+                    } else if field == "name" {
+                        Some(item.name.clone())
                     } else {
                         Some(item.get(field).to_owned())
                     };
@@ -663,7 +1068,10 @@ impl Cwarden {
                 g.roll();
                 self.clipboard.copy(ui, &Zeroizing::new(g.value));
             }
-            Target::Item(index, id) => {
+            Target::Item(index, id) | Target::Run(index, id, _) => {
+                if self.palette_item(index, id).is_none() {
+                    return;
+                }
                 if self.index != index {
                     self.switch(index);
                 }
@@ -674,20 +1082,30 @@ impl Cwarden {
                 self.browser.search.clear();
                 self.browser.select(Some(id));
                 self.browser.reveal_selection = true;
+                if let Target::Run(_, _, command) = target
+                    && let Some(c) = &self.connection
+                    && !c.session.offline()
+                    && !self.watch.stale
+                    && !self.watch.checking
+                    && let Some(item) = c.vault.get(id)
+                    && let Some(change) =
+                        self.browser
+                            .run_item_command(ui, &mut self.clipboard, item, command)
+                {
+                    self.change(change);
+                }
             }
             Target::Sync => self.change(Change::Sync),
             Target::Add => self.browser.new_item(),
+            Target::Create(kind) => self.browser.create_kind(kind),
+            Target::FromSearch(prefill) => prefill.start(&mut self.browser),
             Target::Tab => self.new_tab(),
             Target::Tabs => self.tab_list = true,
             Target::Lock => self.lock(),
             Target::Hide => {
                 self.clipboard.clear(true);
-                if state.floating {
-                    self.desktop.hide_next = true;
-                    ui.waker().wake();
-                } else {
-                    ui.hide_window();
-                }
+                self.desktop.hide_next = true;
+                ui.waker().wake();
             }
             Target::Language => {
                 lang::set(!lang::english());

@@ -1,5 +1,6 @@
-//! Winc-style docked vault tabs and borderless Windows frame.
+//! Borderless Windows frame, account switcher and floating controls.
 use super::*;
+use crate::lang::tr;
 use cpui::IconName as I;
 use workspace::source;
 fn tool(ui: &mut Ui<'_>, icon: I, label: &str, enabled: bool) -> bool {
@@ -17,13 +18,38 @@ struct Label {
     icon: I,
     locked: bool,
 }
+pub(crate) fn account_avatar(ui: &mut Ui<'_>, name: &str, side: i32) {
+    let t = ui.theme();
+    let initial = name
+        .trim_start_matches("● ")
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_ascii_uppercase();
+    ui.column()
+        .size(side, side)
+        .rounded(side / 2)
+        .bg(Color::hex(0x8275d6).alpha(if t.is_dark() { 0.32 } else { 0.16 }))
+        .border(1, Color::hex(0x9285eb).alpha(0.68))
+        .center()
+        .children(|ui| {
+            ui.text(initial.to_string())
+                .text_size(side * 42 / 100)
+                .font_semibold()
+                .text_color(if t.is_dark() {
+                    Color::hex(0xe5e1ff)
+                } else {
+                    Color::hex(0x473c81)
+                });
+        });
+}
 impl Cwarden {
     pub fn section(&self) -> String {
         if self.browser.draft.is_some() {
             return crate::lang::tr("編輯項目").into();
         }
-        if self.browser.folder.is_some() {
-            return crate::lang::tr("新增資料夾").into();
+        if let Some(form) = &self.browser.folder {
+            return form.title().into();
         }
         match &self.browser.page {
             Page::All => crate::lang::tr("所有項目"),
@@ -34,11 +60,11 @@ impl Cwarden {
             Page::Codes => crate::lang::tr("動態驗證碼"),
             Page::Audit => crate::lang::tr("密碼健檢"),
             Page::Generator => crate::lang::tr("密碼產生器"),
-            Page::Integrations => crate::lang::tr("解鎖與瀏覽器"),
             Page::Trash => crate::lang::tr("垃圾桶"),
             Page::Archive => crate::lang::tr("封存"),
             Page::Shared => crate::lang::tr("共用保險庫"),
             Page::Personal => crate::lang::tr("個人保險庫"),
+            Page::Branch(path) => return path.clone(),
             Page::Folder(id) => {
                 return self
                     .connection
@@ -73,8 +99,19 @@ impl Cwarden {
         };
         if locked {
             return Label {
-                title: crate::lang::localized!("已鎖定 · {}", "Locked · {}", i + 1),
-                subtitle: source(server).into(),
+                title: if server == 4 {
+                    form.label()
+                } else {
+                    email.trim().into()
+                },
+                subtitle: if server == 1 {
+                    reqwest::Url::parse(custom.trim())
+                        .ok()
+                        .map(|url| url.origin().ascii_serialization())
+                        .unwrap_or_else(|| source(server).into())
+                } else {
+                    source(server).into()
+                },
                 icon: I::Lock,
                 locked,
             };
@@ -121,7 +158,8 @@ impl Cwarden {
         }
     }
     pub fn titlebar(&mut self, ui: &mut Ui<'_>) {
-        let t = ui.theme();
+        let mut palette = false;
+        let mut change = None;
         let w = ui.window_size().0;
         let enabled = self.can_switch() && self.palette.is_none();
         let can_add = enabled && (self.connection.is_some() || self.locked);
@@ -144,16 +182,18 @@ impl Cwarden {
         if ui.shortcut_pressed(Shortcut::command('b')) {
             self.collapsed = !self.collapsed;
         }
+        let workspace =
+            self.connection.is_some() && !self.tab_list && self.bridge.request.is_none();
+        if workspace && enabled && ui.shortcut_pressed(Shortcut::command('f')) {
+            self.browser.page = Page::All;
+        }
+        let tools =
+            workspace && !self.browser.editing() && !matches!(self.browser.page, Page::Generator);
         let left = if self.collapsed {
             48
-        } else if w < 1080. {
-            195
         } else {
-            222
+            self.sidebar_width(w) as i32
         };
-        let capacity = (((w - left as f32 - 285.) / 185.) as usize).max(1);
-        let first = (self.index + 1).saturating_sub(capacity);
-        let end = (first + capacity).min(self.tabs.len() + 1);
         ui.row()
             .w_fill()
             .h(47)
@@ -166,141 +206,79 @@ impl Cwarden {
                     .w(left)
                     .h(40)
                     .rounded(9)
-                    .bg(t.surface)
                     .px(6)
                     .items_center()
                     .gap(7)
                     .children(|ui| {
-                        if tool(
-                            ui,
-                            if self.collapsed {
-                                I::SidebarCollapsed
-                            } else {
-                                I::Sidebar
-                            },
-                            crate::lang::tr("切換側欄  Ctrl+B"),
-                            true,
-                        ) {
-                            self.collapsed = !self.collapsed;
-                        }
                         if !self.collapsed {
                             ui.image(&self.logo).size(21, 21).alt("Cwarden");
                             ui.text("Cwarden").font_semibold().text_size(15);
                             ui.spacer();
-                            if tool(ui, I::Layers, crate::lang::tr("所有保險庫"), enabled) {
-                                self.tab_list = !self.tab_list;
-                            }
+                        }
+                        if !self.locked
+                            && tool(
+                                ui,
+                                if self.collapsed {
+                                    I::SidebarCollapsed
+                                } else {
+                                    I::Sidebar
+                                },
+                                crate::lang::tr("切換側欄  Ctrl+B"),
+                                true,
+                            )
+                        {
+                            self.collapsed = !self.collapsed;
                         }
                     });
                 ui.row()
                     .h(40)
                     .w_fill()
-                    .bg(t.surface)
                     .rounded(9)
                     .px(5)
                     .items_center()
                     .gap(3)
                     .drag_window()
                     .children(|ui| {
-                        for i in first..end {
-                            let l = self.tab_label(i);
-                            let active = i == self.index;
-                            let bg = if active {
-                                if t.is_dark() {
-                                    Color::hex(0x243249)
-                                } else {
-                                    Color::hex(0xdbe6f6)
-                                }
-                            } else {
-                                t.surface
-                            };
-                            ui.key(("vault-tab", i), |ui| {
+                        if tools && let Some(c) = &self.connection {
+                            let readonly =
+                                c.session.offline() || self.watch.stale || self.watch.checking;
+                            ui.key(("vault-tools", self.epoch), |ui| {
                                 ui.row()
-                                    .h(31)
-                                    .rounded(8)
-                                    .px(3)
-                                    .gap(0)
+                                    .w_fill()
                                     .items_center()
-                                    .bg(bg)
-                                    .hover(|s| s.bg(bg.mix(t.ring, 0.09)))
+                                    .disabled(!enabled)
                                     .children(|ui| {
-                                        let label = if l.title.chars().count() > 16 {
-                                            format!(
-                                                "{}…",
-                                                l.title.chars().take(15).collect::<String>()
-                                            )
-                                        } else {
-                                            l.title.clone()
-                                        };
-                                        if ui
-                                            .button(&label)
-                                            .aria_label(&l.title)
-                                            .icon(l.icon)
-                                            .small()
-                                            .w(138)
-                                            .ghost()
-                                            .tooltip(format!("{}  ·  {}", l.title, l.subtitle))
-                                            .disabled(!enabled)
-                                            .clicked()
-                                        {
-                                            goto = Some(i);
-                                        }
-                                        if active
-                                            && enabled
-                                            && (self.connection.is_some() || !self.tabs.is_empty())
-                                            && ui
-                                                .button(if self.tabs.is_empty() {
-                                                    crate::lang::tr("鎖定保險庫")
-                                                } else {
-                                                    crate::lang::tr("關閉分頁")
-                                                })
-                                                .icon(if self.tabs.is_empty() {
-                                                    I::Lock
-                                                } else {
-                                                    I::Close
-                                                })
-                                                .small()
-                                                .ghost()
-                                                .icon_only()
-                                                .tooltip(if self.tabs.is_empty() {
-                                                    crate::lang::tr("鎖定並保留此保險庫  Ctrl+W")
-                                                } else {
-                                                    crate::lang::tr("關閉分頁  Ctrl+W")
-                                                })
-                                                .clicked()
-                                        {
-                                            close = Some(i);
-                                        }
+                                        palette = self.browser.toolbar(
+                                            ui,
+                                            left,
+                                            &c.vault,
+                                            readonly,
+                                            &mut change,
+                                        );
                                     });
                             });
+                        } else {
+                            ui.spacer();
                         }
-                        if can_add
-                            && tool(
-                                ui,
-                                I::Plus,
-                                crate::lang::tr("開啟另一個保險庫  Ctrl+T"),
-                                can_add,
-                            )
+                        if workspace && self.browser.editing() && self.clipboard.remaining() > 0 {
+                            ui.text(crate::lang::localized!(
+                                "剪貼簿 {} 秒",
+                                "Clipboard {}s",
+                                self.clipboard.remaining()
+                            ))
+                            .text_sm()
+                            .muted();
+                        }
+                        if palette
+                            || !tools
+                                && tool(
+                                    ui,
+                                    I::Search,
+                                    crate::lang::tr("命令面板  Ctrl+K"),
+                                    self.idle(),
+                                )
                         {
-                            add = true;
-                        }
-                        if (self.collapsed || end <= self.tabs.len() || first != 0)
-                            && tool(ui, I::ChevronDown, crate::lang::tr("選擇保險庫"), enabled)
-                        {
-                            self.tab_list = !self.tab_list;
-                        }
-                        ui.spacer();
-                        if tool(
-                            ui,
-                            I::Search,
-                            crate::lang::tr("命令面板  Ctrl+K"),
-                            self.idle(),
-                        ) {
-                            if self.palette.is_some() {
-                                self.palette = None;
-                            } else {
-                                self.open_palette();
-                            }
+                            self.toggle_palette(ui);
                         }
                         if self.desktop.tray.is_some()
                             && tool(
@@ -352,6 +330,8 @@ impl Cwarden {
             self.switch(i);
             self.tab_list = false;
             ui.request_repaint();
+        } else if let Some(change) = change {
+            self.change(change);
         }
     }
     pub fn tab_picker(&mut self, ui: &mut Ui<'_>) {
@@ -399,7 +379,7 @@ impl Cwarden {
                                 .items_center()
                                 .rounded(8)
                                 .bg(if i == self.index {
-                                    t.selection
+                                    graphite::panel(t)
                                 } else {
                                     t.muted
                                 })
@@ -431,7 +411,7 @@ impl Cwarden {
                                                 true,
                                             )
                                     } else {
-                                        tool(ui, I::Close, crate::lang::tr("關閉此分頁"), true)
+                                        tool(ui, I::Close, crate::lang::tr("關閉保險庫"), true)
                                     };
                                     if closing {
                                         close = Some(i);
@@ -440,8 +420,8 @@ impl Cwarden {
                         }
                     });
                     ui.text(crate::lang::localized!(
-                        "Ctrl+1–9 切換分頁     Ctrl+L 鎖定全部     閒置 {} 分鐘自動鎖定",
-                        "Ctrl+1–9 Switch tabs     Ctrl+L Lock all     Auto-lock after {} min",
+                        "Ctrl+1–9 切換保險庫     Ctrl+L 鎖定全部     閒置 {} 分鐘自動鎖定",
+                        "Ctrl+1–9 Switch vaults     Ctrl+L Lock all     Auto-lock after {} min",
                         self.desktop.time.minutes
                     ))
                     .text_sm()
@@ -457,111 +437,537 @@ impl Cwarden {
             self.tab_list = false;
         }
     }
-    pub fn statusline(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn account_identity(&self, i: usize) -> (String, String) {
+        let label = self.tab_label(i);
+        let (host, count) = self.account_summary(i, &label);
+        (
+            label.title,
+            if let Some(count) = count {
+                format!("{host}  ·  {count}")
+            } else {
+                host
+            },
+        )
+    }
+    fn account_summary(&self, index: usize, label: &Label) -> (String, Option<String>) {
+        let (server, connection) = if index == self.index {
+            (self.server, &self.connection)
+        } else {
+            let other = &self.tabs[if index < self.index { index } else { index - 1 }];
+            (other.server, &other.connection)
+        };
+        let Some(c) = connection else {
+            return (label.subtitle.clone(), None);
+        };
+        let count = c.vault.items.iter().filter(|i| !i.deleted).count();
+        let host = if server == 1 {
+            reqwest::Url::parse(&label.subtitle)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_else(|| source(server).into())
+        } else {
+            source(server).into()
+        };
+        (
+            host,
+            Some(crate::lang::localized!("{} 個項目", "{} items", count)),
+        )
+    }
+    pub(crate) fn account_card(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
-        ui.row()
-            .h(27)
-            .px(13)
-            .gap(8)
-            .items_center()
-            .w_fill()
-            .children(|ui| {
-                ui.icon(if self.locked { I::Lock } else { I::ShieldCheck })
-                    .size(14)
-                    .text_color(if self.watch.stale { t.warning } else { t.ring });
-                let seconds = self.clipboard.remaining();
-                if seconds > 0 {
-                    ui.text(crate::lang::localized!(
-                        "剪貼簿 {} 秒",
-                        "Clipboard {}s",
-                        seconds
-                    ))
-                    .text_sm()
-                    .text_color(t.ring);
-                }
-                if let Some(c) = &self.connection {
-                    ui.text(source(self.server)).text_sm().muted();
-                    ui.icon(I::ChevronRight)
-                        .size(12)
-                        .text_color(t.muted_foreground);
-                    ui.text(self.section()).text_sm().w_fill().truncate();
-                    if !self.idle() || self.watch.checking {
-                        ui.spinner().size(13);
-                        ui.text(crate::lang::tr("處理中")).text_sm();
-                    } else if self.watch.stale {
-                        ui.text(crate::lang::tr("正在等待檔案更新"))
+        let label = self.tab_label(self.index);
+        let enabled = self.can_switch() && !self.tab_list && self.palette.is_none();
+        let width = if self.collapsed {
+            208
+        } else {
+            self.sidebar_width(ui.window_size().0) as i32 - 16
+        };
+        let card = if label.locked && !self.tab_list {
+            ui.with_theme(t.with_radius(18), |ui| {
+                ui.button(crate::lang::localized!("切換帳戶", "Switch account"))
+                    .icon(I::Layers)
+                    .icon_end(I::ChevronUpDown)
+                    .disabled(!enabled)
+                    .response()
+            })
+        } else {
+            ui.row()
+                .w(width)
+                .h(50)
+                .px(8)
+                .gap(8)
+                .rounded(14)
+                .items_center()
+                .bg(graphite::panel(t))
+                .hover(|s| s.bg(graphite::strong(t)))
+                .disabled(!enabled)
+                .children_with_response(|ui| {
+                    account_avatar(ui, &label.title, 30);
+                    ui.column().w_fill().gap(1).children(|ui| {
+                        ui.text(&label.title)
+                            .tooltip(&label.title)
+                            .font_semibold()
                             .text_sm()
-                            .text_color(t.warning);
-                    } else if c.vault.local {
-                        ui.text(crate::lang::tr("自動同步")).muted().text_sm();
-                    } else if !c.session.offline() {
-                        let label = if !self.auto_sync {
-                            crate::lang::tr("自動同步已暫停").to_string()
-                        } else if c.sync.running() {
-                            crate::lang::tr("同步中").into()
-                        } else if c.sync.error.is_some() {
-                            crate::lang::tr("同步失敗 · 將重試").into()
-                        } else if self.browser.editing() {
-                            crate::lang::tr("編輯中 · 暫停同步").into()
+                            .w_fill()
+                            .truncate();
+                        if let Some(c) = &self.connection {
+                            ui.row()
+                                .h(16)
+                                .items_center()
+                                .w_fill()
+                                .gap(3)
+                                .children(|ui| {
+                                    if !self.idle() || self.watch.checking {
+                                        ui.spinner().size(13);
+                                        ui.text(crate::lang::tr("處理中"))
+                                            .text_size(11)
+                                            .w_fill()
+                                            .truncate();
+                                    } else if self.watch.stale {
+                                        ui.text(crate::lang::tr("正在等待檔案更新"))
+                                            .text_size(11)
+                                            .w_fill()
+                                            .truncate()
+                                            .text_color(t.warning);
+                                    } else if c.session.offline() {
+                                        ui.icon(I::Lock).size(11).text_color(t.muted_foreground);
+                                        let detail = if c.vault.local {
+                                            format!("KeePass · {}", tr("唯讀"))
+                                        } else {
+                                            tr("唯讀").to_owned()
+                                        };
+                                        ui.text(&detail)
+                                            .text_size(11)
+                                            .muted()
+                                            .w_fill()
+                                            .truncate()
+                                            .tooltip(if c.vault.local {
+                                                tr("自動同步")
+                                            } else {
+                                                tr("唯讀")
+                                            });
+                                    } else if c.vault.local {
+                                        ui.text(crate::lang::tr("自動同步"))
+                                            .muted()
+                                            .text_size(11)
+                                            .w_fill()
+                                            .truncate();
+                                    } else {
+                                        let label = if !self.auto_sync {
+                                            crate::lang::tr("自動同步已暫停").to_string()
+                                        } else if c.sync.running() {
+                                            crate::lang::tr("同步中").into()
+                                        } else if c.sync.error.is_some() {
+                                            crate::lang::tr("同步失敗 · 將重試").into()
+                                        } else if self.browser.editing() {
+                                            crate::lang::tr("編輯中 · 暫停同步").into()
+                                        } else {
+                                            crate::lang::localized!(
+                                                "同步檢查 · {} 秒前",
+                                                "Checked {}s ago",
+                                                c.sync.last.elapsed().as_secs()
+                                            )
+                                        };
+                                        ui.text(label)
+                                            .text_size(11)
+                                            .w_fill()
+                                            .truncate()
+                                            .text_color(if c.sync.error.is_some() {
+                                                t.warning
+                                            } else {
+                                                t.muted_foreground
+                                            })
+                                            .tooltip(c.sync.error.as_deref().unwrap_or(
+                                                crate::lang::tr("每 30 秒檢查伺服器版本"),
+                                            ));
+                                    }
+                                });
                         } else {
-                            crate::lang::localized!(
-                                "同步檢查 · {} 秒前",
-                                "Checked {}s ago",
-                                c.sync.last.elapsed().as_secs()
-                            )
-                        };
-                        ui.text(label)
-                            .text_sm()
-                            .text_color(if c.sync.error.is_some() {
-                                t.warning
-                            } else {
-                                t.muted_foreground
-                            })
-                            .tooltip(
-                                c.sync
-                                    .error
-                                    .as_deref()
-                                    .unwrap_or(crate::lang::tr("每 30 秒檢查伺服器版本")),
-                            );
-                    }
-                    if c.session.offline() {
-                        ui.text(crate::lang::tr("唯讀"))
-                            .text_sm()
-                            .text_color(t.warning);
-                    }
-                    ui.text(crate::lang::localized!(
-                        "{} 個項目",
-                        "{} items",
-                        c.vault.items.len()
-                    ))
-                    .muted()
-                    .text_sm();
-                    if !self.tab_list && self.bridge.request.is_none() {
-                        if tool(
-                            ui,
-                            I::Gear,
-                            crate::lang::tr("解鎖與瀏覽器設定"),
-                            self.can_switch(),
-                        ) {
-                            self.browser.page = Page::Integrations;
-                            self.browser.select(None);
+                            ui.text(&label.subtitle)
+                                .text_size(11)
+                                .muted()
+                                .w_fill()
+                                .truncate();
                         }
-                        if tool(ui, I::Lock, crate::lang::tr("鎖定全部  Ctrl+L"), true) {
-                            self.lock();
-                        }
-                    }
+                    });
+                    ui.icon(I::ChevronUpDown)
+                        .size(14)
+                        .text_color(t.muted_foreground);
+                })
+                .1
+        };
+        if !enabled {
+            return;
+        }
+        if card.hovered() {
+            ui.set_cursor(cpui::CursorIcon::Pointer);
+        }
+        let mut menu = t.with_radius(12);
+        menu.spacing = 4.;
+        menu.font_size_sm = 13.;
+        menu.border = t.foreground.alpha(0.14);
+        menu.surface = t.surface.mix(t.foreground, 0.03);
+        ui.with_theme(menu, |ui| {
+            ui.popover(&card)
+                .side(cpui::Side::Top)
+                .align(if self.locked {
+                    cpui::Align::Center
                 } else {
-                    ui.text(if self.locked {
-                        crate::lang::tr("保險庫已鎖定")
-                    } else {
-                        "Cwarden"
-                    })
-                    .text_sm();
-                    ui.spacer();
-                    ui.text(concat!("Windows  ·  ", env!("CARGO_PKG_VERSION")))
+                    cpui::Align::Start
+                })
+                .w(328)
+                .children(|ui| {
+                    let mut switch = None;
+                    let mut lock = None;
+                    let mut close = None;
+                    ui.scroll()
+                        .w_fill()
+                        .h(((self.tabs.len() + 1).min(2) * 64) as i32)
+                        .gap(2)
+                        .children(|ui| {
+                            for i in 0..=self.tabs.len() {
+                                let l = self.tab_label(i);
+                                ui.row()
+                                    .w_fill()
+                                    .h(62)
+                                    .rounded(10)
+                                    .items_center()
+                                    .px(10)
+                                    .gap(6)
+                                    .bg(if i == self.index {
+                                        graphite::panel(t)
+                                    } else {
+                                        t.background.alpha(0.)
+                                    })
+                                    .children(|ui| {
+                                        let (_, row) = ui
+                                            .row()
+                                            .w_fill()
+                                            .gap(8)
+                                            .items_center()
+                                            .rounded(9)
+                                            .hover(|s| s.bg(t.foreground.alpha(0.06)))
+                                            .children_with_response(|ui| {
+                                                account_avatar(ui, &l.title, 36);
+                                                ui.column().w_fill().gap(1).children(|ui| {
+                                                    let short = if l.title.chars().count() > 28 {
+                                                        format!(
+                                                            "{}…",
+                                                            l.title
+                                                                .chars()
+                                                                .take(27)
+                                                                .collect::<String>()
+                                                        )
+                                                    } else {
+                                                        l.title.clone()
+                                                    };
+                                                    if ui
+                                                        .button(short)
+                                                        .aria_label(&l.title)
+                                                        .small()
+                                                        .ghost()
+                                                        .tooltip(&l.title)
+                                                        .clicked()
+                                                    {
+                                                        switch = Some(i);
+                                                    }
+                                                    let (_, summary) = self.account_identity(i);
+                                                    let host = summary
+                                                        .strip_prefix("https://")
+                                                        .unwrap_or(&summary);
+                                                    ui.row()
+                                                        .px(8)
+                                                        .gap(6)
+                                                        .items_center()
+                                                        .w_fill()
+                                                        .children(|ui| {
+                                                            if l.locked {
+                                                                ui.icon(I::Lock)
+                                                                    .size(12)
+                                                                    .text_color(t.muted_foreground);
+                                                            }
+                                                            ui.text(host)
+                                                                .text_size(12)
+                                                                .muted()
+                                                                .w_fill()
+                                                                .truncate()
+                                                                .tooltip(&summary);
+                                                        });
+                                                });
+                                            });
+                                        if row.clicked() {
+                                            switch = Some(i);
+                                        }
+                                        if i == self.index {
+                                            ui.icon(I::Check)
+                                                .size(16)
+                                                .text_color(t.muted_foreground);
+                                        }
+                                        ui.context_menu(&row).children(|ui| {
+                                            if !l.locked
+                                                && l.icon != I::Key
+                                                && ui
+                                                    .menu_item(tr("鎖定保險庫"))
+                                                    .icon(I::Lock)
+                                                    .clicked()
+                                            {
+                                                lock = Some(i);
+                                            }
+                                            if !self.tabs.is_empty()
+                                                && ui
+                                                    .menu_item(tr("關閉保險庫"))
+                                                    .icon(I::Close)
+                                                    .danger()
+                                                    .clicked()
+                                            {
+                                                close = Some(i);
+                                            }
+                                        });
+                                    });
+                            }
+                        });
+                    ui.menu_separator();
+                    if self.locked && self.other_destinations(ui) {
+                        ui.close_popover();
+                        return;
+                    }
+                    if ui
+                        .menu_item(tr("新增帳號…"))
+                        .icon(I::User)
+                        .shortcut(Shortcut::command('t'))
+                        .disabled(!self.locked && self.connection.is_none())
+                        .clicked()
+                    {
+                        self.new_tab();
+                        return;
+                    }
+                    if let Some(i) = switch {
+                        ui.close_popover();
+                        self.switch(i);
+                        return;
+                    }
+                    if let Some(i) = lock {
+                        ui.close_popover();
+                        self.lock_account(i);
+                        return;
+                    }
+                    if let Some(i) = close {
+                        ui.close_popover();
+                        self.close_tab(i);
+                        return;
+                    }
+                    if ui
+                        .menu_item(tr("開啟 KeePass…"))
+                        .icon(I::Database)
+                        .clicked()
+                    {
+                        ui.show_file_dialog(
+                            ("open-vault", self.epoch),
+                            cpui::FileDialog::open_file().filter("KeePass", &["kdbx"]),
+                        );
+                    }
+                    if !self.locked {
+                        ui.menu_separator();
+                    }
+                    if !self.locked
+                        && ui
+                            .menu_item(tr("立即同步"))
+                            .icon(I::Refresh)
+                            .shortcut(Shortcut::command('r'))
+                            .disabled(!self.can_sync())
+                            .clicked()
+                    {
+                        self.change(Change::Sync);
+                    }
+                    if self
+                        .connection
+                        .as_ref()
+                        .is_some_and(|c| !c.vault.local && !c.session.offline())
+                    {
+                        use cloud_ui::Screen;
+                        for (title, icon, screen) in [
+                            ("匯入保險庫", I::File, Screen::Import),
+                            ("匯出保險庫", I::DownloadLine, Screen::Export(None)),
+                            ("分享連結", I::Link, Screen::Links),
+                            ("組織與集合", I::Layers, Screen::Organizations),
+                        ] {
+                            if ui.menu_item(tr(title)).icon(icon).clicked() {
+                                self.browser.reveal = false;
+                                self.browser.cloud = Some(cloud_ui::Panel::new(screen));
+                            }
+                        }
+                    }
+                    if self.connection.as_ref().is_some_and(|c| c.vault.local)
+                        && ui
+                            .menu_item(tr("匯出加密副本…"))
+                            .icon(I::DownloadLine)
+                            .disabled(self.watch.stale)
+                            .clicked()
+                    {
+                        ui.show_file_dialog(
+                            ("backup", self.epoch),
+                            cpui::FileDialog::save_file()
+                                .file_name("Backup.kdbx")
+                                .filter("KeePass", &["kdbx"]),
+                        );
+                    }
+                    if !self.locked
+                        && ui
+                            .menu_item(tr("帳號設定…"))
+                            .icon(I::Gear)
+                            .disabled(self.connection.is_none())
+                            .clicked()
+                    {
+                        self.open_settings(ui);
+                    }
+                    ui.menu_separator();
+                    if !self.locked
+                        && ui
+                            .menu_item(tr("鎖定全部"))
+                            .icon(I::Lock)
+                            .shortcut(Shortcut::command('l'))
+                            .clicked()
+                    {
+                        self.lock();
+                    }
+                    if ui.menu_item(tr("登出…")).icon(I::Close).danger().clicked() {
+                        ui.open_dialog(("logout", self.epoch));
+                    }
+                });
+        });
+        let dialog = ("logout", self.epoch);
+        ui.dialog(dialog).title(tr("登出")).children(|ui|{
+            ui.text(&label.title).font_semibold();
+            ui.text(crate::lang::localized!("將關閉這個帳號並清除本次 Windows Hello 解鎖狀態。已儲存的加密離線副本會保留。","Close this account and clear its Windows Hello session. Saved encrypted offline copies will remain.")).w_fill();
+            ui.row().w_fill().items_center().children(|ui|{
+                ui.spacer();
+                if ui.button(tr("取消")).ghost().clicked(){ui.close_dialog(dialog);}
+                if ui.button(tr("登出")).danger().clicked(){ui.close_dialog(dialog);self.sign_out_current();}
+            });
+        });
+        if let Some(path) = ui
+            .file_dialog_result(("open-vault", self.epoch))
+            .and_then(|p| p.first())
+            .cloned()
+        {
+            self.new_tab();
+            self.server = 4;
+            self.local = local::Form {
+                path,
+                ..Default::default()
+            };
+        }
+        if let Some(path) = ui
+            .file_dialog_result(("backup", self.epoch))
+            .and_then(|p| p.first())
+            && let Some(c) = &self.connection
+            && let Backend::Local(store) = c.session.as_ref()
+        {
+            if store.export_copy(path).is_ok() {
+                ui.toast(crate::lang::localized!(
+                    "已匯出加密副本",
+                    "Encrypted copy saved"
+                ))
+                .success();
+            } else {
+                ui.toast(crate::lang::localized!(
+                    "匯出失敗，請同步並選擇新檔名",
+                    "Sync and choose a new filename to export"
+                ))
+                .danger();
+            }
+        }
+    }
+    pub fn statusline(&mut self, ui: &mut Ui<'_>, workspace: bool) {
+        let t = ui.theme();
+        if !workspace {
+            if self.locked && self.connection.is_none() && !self.tab_list {
+                ui.row()
+                    .w_fill()
+                    .h(68)
+                    .center()
+                    .children(|ui| self.account_card(ui));
+            } else if self.connection.is_some() || !self.tabs.is_empty() {
+                ui.row()
+                    .w_fill()
+                    .h(62)
+                    .px(12)
+                    .items_center()
+                    .children(|ui| self.account_card(ui));
+            }
+            return;
+        }
+        if self.connection.is_none() {
+            return;
+        }
+        let (w, h) = ui.window_size();
+        let editing = self.browser.editing();
+        if self.collapsed && !editing {
+            let x = if w < 1080. { 274. } else { 326. };
+            ui.overlay(cpui::Place::At(x, h - 62.))
+                .rounded(14)
+                .bg(t.background)
+                .children(|ui| self.account_card(ui));
+        }
+        let badge = self.dev.access_badge();
+        let width = if editing { 34. } else { 90. } + if badge { 28. } else { 0. };
+        let seconds = self.clipboard.remaining();
+        if seconds > 0 && !editing {
+            ui.overlay(cpui::Place::At(w - width - 142., h - 41.))
+                .rounded(14)
+                .bg(t.background)
+                .children(|ui| {
+                    ui.row().h(28).px(8).items_center().children(|ui| {
+                        ui.text(crate::lang::localized!(
+                            "剪貼簿 {} 秒",
+                            "Clipboard {}s",
+                            seconds
+                        ))
                         .text_sm()
                         .muted();
-                }
+                    });
+                });
+        }
+        ui.overlay(cpui::Place::At(w - width - 12., h - 44.))
+            .rounded(16)
+            .bg(t.background)
+            .children(|ui| {
+                ui.row()
+                    .w(width)
+                    .h(32)
+                    .center()
+                    .gap(2)
+                    .rounded(16)
+                    .bg(graphite::strong(t))
+                    .border(1, graphite::edge(t))
+                    .children(|ui| {
+                        let button = |ui: &mut Ui<'_>, icon, label: &str, enabled: bool| {
+                            ui.button(label)
+                                .icon(icon)
+                                .small()
+                                .ghost()
+                                .icon_only()
+                                .tooltip(label)
+                                .disabled(!enabled)
+                                .clicked()
+                        };
+                        if badge && button(ui, I::Terminal, tr("開發者"), true) {
+                            self.settings_tab = settings::Pane::Developer;
+                            self.open_settings(ui);
+                        }
+                        if !editing {
+                            if button(ui, I::Refresh, tr("重新同步  Ctrl+R"), self.can_sync()) {
+                                self.change(Change::Sync);
+                            }
+                            if button(ui, I::Gear, tr("解鎖與瀏覽器設定"), self.can_switch())
+                            {
+                                self.open_settings(ui);
+                            }
+                        }
+                        if button(ui, I::Lock, tr("鎖定全部  Ctrl+L"), true) {
+                            self.lock();
+                        }
+                    });
             });
     }
 }

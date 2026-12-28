@@ -9,6 +9,7 @@ pub struct Tab {
     pub local: local::Form,
     pub custom: String,
     pub locked: bool,
+    pub timed_out: bool,
     pub connection: Option<Connection>,
     pub ticket: Option<Arc<Ticket>>,
     pub browser: Browser,
@@ -126,7 +127,8 @@ impl Watch {
 }
 impl Browser {
     pub fn editing(&self) -> bool {
-        self.review.is_some()
+        self.cloud.is_some()
+            || self.review.is_some()
             || self.forget.is_some()
             || self.folder.is_some()
             || self.draft.is_some()
@@ -135,8 +137,40 @@ impl Browser {
     }
 }
 impl Cwarden {
+    pub(crate) fn other_keepass(&self, path: &std::path::Path) -> Option<usize> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.server == 4 && t.local.matches_file(path))
+            .max_by_key(|(_, t)| (t.connection.is_some(), t.locked))
+            .map(|(i, _)| i + usize::from(i >= self.index))
+    }
+
+    pub(crate) fn open_keepass(&mut self, path: std::path::PathBuf) -> bool {
+        if !self.can_switch() {
+            return false;
+        }
+        if self.server == 4 && self.local.matches_file(&path) {
+            return true;
+        }
+        if self.connection.is_none()
+            && !self.locked
+            && (!self.password.is_empty()
+                || !self.local.path.as_os_str().is_empty()
+                || !self.local.keyfile.as_os_str().is_empty()
+                || self.local.create
+                || self.device_code)
+        {
+            return false;
+        }
+        self.choose_recent_file(path);
+        true
+    }
     pub fn idle(&self) -> bool {
-        self.pending.is_none() && self.enrolling.is_none() && self.bridge.request.is_none()
+        !self.dev.busy()
+            && self.pending.is_none()
+            && self.enrolling.is_none()
+            && self.bridge.request.is_none()
     }
     pub fn can_switch(&self) -> bool {
         self.idle() && !self.browser.editing()
@@ -175,6 +209,7 @@ impl Cwarden {
         format!("{name}{state}  —  Cwarden")
     }
     fn take_tab(&mut self) -> Tab {
+        self.dev.clear();
         self.bridge.clear_picker();
         self.browser.reveal = false;
         self.browser.generator.value.zeroize();
@@ -193,6 +228,7 @@ impl Cwarden {
             local: std::mem::take(&mut self.local),
             custom: std::mem::take(&mut self.custom),
             locked: std::mem::take(&mut self.locked),
+            timed_out: std::mem::take(&mut self.timed_out),
             connection: self.connection.take(),
             ticket: self.ticket.take(),
             browser: std::mem::take(&mut self.browser),
@@ -202,11 +238,13 @@ impl Cwarden {
         }
     }
     fn restore(&mut self, mut tab: Tab) {
-        if tab
-            .last
-            .is_some_and(|t| t.elapsed() >= self.desktop.time.idle())
+        if tab.connection.is_some()
+            && tab
+                .last
+                .is_some_and(|t| t.elapsed() >= self.desktop.time.idle())
         {
             tab.lock();
+            tab.timed_out = true;
         }
         self.server = tab.server;
         self.local = tab.local;
@@ -214,12 +252,40 @@ impl Cwarden {
         self.email = tab.email;
         self.ticket = tab.ticket;
         self.locked = tab.locked;
+        self.timed_out = tab.timed_out;
         self.connection = tab.connection;
         self.browser = tab.browser;
         self.save_cache = tab.save_cache;
         self.last = Instant::now();
         if self.connection.as_ref().is_some_and(|c| c.vault.local) {
             self.watch.invalidate();
+        }
+    }
+    pub fn sign_out_current(&mut self) {
+        if !self.can_switch() {
+            return;
+        }
+        if self.locked || self.connection.is_some() {
+            self.remember_current(false);
+        }
+        if self.tabs.is_empty() {
+            let server = self.server;
+            drop(self.take_tab());
+            self.server = server;
+        } else {
+            self.close_tab(self.index);
+        }
+    }
+    pub fn lock_account(&mut self, index: usize) {
+        if !self.can_switch() || index > self.tabs.len() {
+            return;
+        }
+        if index == self.index {
+            let mut current = self.take_tab();
+            current.lock();
+            self.restore(current);
+        } else {
+            self.tabs[if index < self.index { index } else { index - 1 }].lock();
         }
     }
     pub fn new_tab(&mut self) {
@@ -277,6 +343,7 @@ impl Cwarden {
                     .is_some_and(|v| v.elapsed() >= self.desktop.time.idle())
             {
                 t.lock();
+                t.timed_out = true;
             } else if let Some(c) = &t.connection
                 && let Backend::Local(store) = c.session.as_ref()
                 && !t.watch.stale

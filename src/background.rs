@@ -137,9 +137,7 @@ impl Cwarden {
                 }
             });
         }
-        if self.connection.is_some() && self.last.elapsed() >= self.desktop.time.idle() {
-            self.lock();
-        }
+        self.lock_if_expired();
         self.expire_tabs();
         if !self.auto_sync {
             // Drop pending snapshots, including any from before the pause.
@@ -173,7 +171,7 @@ mod tests {
     #[test]
     #[ignore = "requires Kiri dev server"]
     fn kiri_background() -> anyhow::Result<()> {
-        let (s, mut v) = crate::api::connect(crate::api::kiri_tests::account("usagi"))?;
+        let (s, mut v) = crate::api::kiri_tests::fixture()?;
         let n = v.items.len();
         assert!(n > 0);
         v.items.clear();

@@ -44,7 +44,7 @@ async function fill(tab) {
     target: {tabId}, func: loginForm, args: [url.href, null]
   });
   if (!probe?.result || !probe.documentId || probe.frameId !== 0) throw Error();
-  const answer = await chrome.runtime.sendNativeMessage("com.cwarden.bridge", {origin: url.origin});
+  const answer = await chrome.runtime.sendNativeMessage("com.cwarden.bridge", {origin: url.origin, page: url.href});
   if (answer?.origin !== url.origin || !answer.password) throw Error();
   const now = await chrome.tabs.get(tabId);
   if (!now.active || now.url !== url.href) throw Error();
@@ -54,14 +54,36 @@ async function fill(tab) {
   if (!done?.result) throw Error();
 }
 
+// A toolbar gesture grants activeTab for this tab. Keep the picker bound to
+// one document and URL, even if the service worker goes idle.
+async function openPicker(tab) {
+  const {pattern,id}=site(tab.url);
+  const persistent=await registeredSite(id,pattern);
+  const [probe]=await chrome.scripting.executeScript({
+    target:{tabId:tab.id},func:loginForm,args:[tab.url,null]
+  });
+  if (!probe?.result || probe.frameId!==0 || !probe.documentId) throw Error();
+  const target={tabId:tab.id,documentIds:[probe.documentId]};
+  await chrome.scripting.executeScript({target,files:["fields.js"]});
+  const [opened]=await chrome.scripting.executeScript({
+    target, args:[tab.url,persistent],
+    func:(url,persist)=>location.href===url && globalThis.cwardenFields?.open(url,persist)
+  });
+  return opened?.result===true;
+}
+
 chrome.action.onClicked.addListener(async tab => {
   const tabId = tab.id;
   const status = (text, title) => Promise.all([
     chrome.action.setBadgeText({tabId, text}),
     chrome.action.setTitle({tabId, title})
   ]).catch(() => {});
-  await status("…", localize("請在 Cwarden 確認網站與帳號","Confirm the site and login in Cwarden"));
   try {
+    if (await openPicker(tab)) {
+      await status("",localize("在欄位選擇登入資料，右鍵可在此網站持續啟用","Choose a login. Right-click to enable on this site."));
+      return;
+    }
+    await status("…", localize("請在 Cwarden 確認網站與帳號","Confirm the site and login in Cwarden"));
     await fill(tab);
     await status("✓", localize("已填入，請自行確認後送出","Filled. Review before submitting."));
   } catch {
@@ -204,7 +226,15 @@ async function passkey(tab) {
 }
 
 if (chrome.contextMenus) {
+  chrome.runtime.onStartup.addListener(()=>syncSites().catch(()=>{}));
+  chrome.permissions.onAdded.addListener(({origins})=>{
+    if (origins?.length) syncSites(true).catch(()=>{});
+  });
   chrome.runtime.onInstalled.addListener(()=>{
+    syncSites(true).then(async enabled=>{
+      const suggested=await (await fetch(chrome.runtime.getURL("suggested-sites.json"))).json();
+      if (suggested.some(host=>!enabled.includes(host))) await chrome.runtime.openOptionsPage();
+    }).catch(()=>{});
     for(const [id,title] of [["fields-on",localize("在此網站啟用欄位填入與儲存提示","Enable inline fill and save prompts on this site")],["fields-off",localize("在此網站停用欄位填入與儲存提示","Disable inline fill and save prompts on this site")]]){
       chrome.contextMenus.create({id,title,contexts:["page","link","selection","editable","action"],documentUrlPatterns:["https://*/*"]});
     }
@@ -237,30 +267,68 @@ if (chrome.contextMenus) {
   });
 }
 
-// Permissions are requested only in the site's explicit context-menu gesture.
+// Only the context menu and options page request persistent site access.
 // Chrome match patterns scope access by host. Vault matching also checks the port.
 function site(url) {
   const u = new URL(url);
-  if (u.protocol !== "https:" || u.username || u.password || !u.hostname) throw Error();
+  if (u.protocol !== "https:" || u.username || u.password || !u.hostname || u.hostname.includes("*")) throw Error();
   return {pattern:"https://"+u.hostname+"/*", id:"cw-"+u.hostname, origin:u.origin};
 }
+// Restore only explicit HTTPS host grants. Never expand wildcard permissions
+// into an implicit instruction to monitor every site.
+let syncQueue=Promise.resolve();
+function syncSites(attach=false) {
+  const work=syncQueue.then(async()=>{
+    const {origins=[]}=await chrome.permissions.getAll();
+    const desired=new Map();
+    for(const pattern of origins){
+      if(!/^https:\/\/[^/*]+\/\*$/.test(pattern))continue;
+      const rule=site(pattern);
+      if(rule.pattern===pattern)desired.set(rule.id,pattern);
+    }
+    const known=await chrome.scripting.getRegisteredContentScripts();
+    const stale=known.filter(s=>s.id.startsWith("cw-")&&!desired.has(s.id));
+    if(stale.length)await revokeSites(stale.flatMap(s=>s.matches));
+    const existing=new Set(known.map(s=>s.id));
+    const missing=[...desired].filter(([id])=>!existing.has(id));
+    if(missing.length)await chrome.scripting.registerContentScripts(missing.map(([id,pattern])=>({
+      id,js:["fields.js"],matches:[pattern],allFrames:false,persistAcrossSessions:true,runAt:"document_idle"
+    })));
+    if(attach && desired.size){
+      const pages=await chrome.tabs.query({url:[...desired.values()]});
+      await Promise.allSettled(pages.map(async tab=>{
+        if(!tab.url || !desired.has(site(tab.url).id))return;
+        // A tab may navigate between query and injection. Pin to its document.
+        const [probe]=await chrome.scripting.executeScript({target:{tabId:tab.id},
+          func:url=>location.href===url,args:[tab.url]});
+        if(!probe?.result || !probe.documentId || probe.frameId!==0)return;
+        const target={tabId:tab.id,documentIds:[probe.documentId]};
+        await chrome.scripting.executeScript({target,files:["fields.js"]});
+        await chrome.scripting.executeScript({target,func:()=>{
+          if(globalThis.cwardenFields)globalThis.cwardenFields.temporary=null;
+        }});
+      }));
+    }
+    return [...desired.values()].map(pattern=>new URL(pattern).hostname);
+  });
+  syncQueue=work.catch(()=>{});
+  return work;
+}
 async function siteAccess(tab,enable) {
-  const {pattern,id} = site(tab.url);
+  const {pattern} = site(tab.url);
   const origins = [pattern];
   if (!enable) {
     await chrome.permissions.remove({origins});
-    await revokeSites(origins);
+    await syncSites();
     return;
   }
   if (!await chrome.permissions.request({origins})) throw Error();
-  const scripts = await chrome.scripting.getRegisteredContentScripts({ids:[id]});
-  if (!scripts.length) {
-    await chrome.scripting.registerContentScripts([{id, js:["fields.js"], matches:origins,
-      allFrames:false, persistAcrossSessions:true, runAt:"document_idle"}]);
-  }
+  await syncSites();
   const now = await chrome.tabs.get(tab.id);
   if (now.active && now.url === tab.url) {
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:["fields.js"]});
+    await chrome.scripting.executeScript({target:{tabId:tab.id},args:[tab.url],
+      func:url=>location.href===url && globalThis.cwardenFields?.open(url,true)});
   }
 }
 async function revokeSites(origins) {
@@ -272,32 +340,46 @@ async function revokeSites(origins) {
     await Promise.all(tabs.map(t=>chrome.tabs.sendMessage(t.id,{disable:matches[0]}).catch(()=>{})));
   }
 }
+async function registeredSite(id,pattern) {
+  const scripts=await chrome.scripting.getRegisteredContentScripts({ids:[id]});
+  return scripts.some(s=>s.matches.includes(pattern)) &&
+    await chrome.permissions.contains({origins:[pattern]});
+}
+
 async function fieldRequest(message,sender) {
-  if (!sender.tab?.active || sender.id !== chrome.runtime.id || sender.frameId!==0 ||
-      !sender.documentId || sender.documentLifecycle!=="active") throw Error();
+  if (!sender.tab || sender.id !== chrome.runtime.id || sender.frameId!==0 ||
+      !sender.documentId) throw Error();
+  if (!sender.tab.active || sender.documentLifecycle!=="active") throw Error("inactive");
   const {origin,pattern,id}=site(sender.url);
-  if (origin!==sender.origin || sender.url!==sender.tab.url) throw Error();
+  if (origin!==sender.origin || sender.url!==sender.tab.url) throw Error("pageChanged");
   async function enabled() {
-    const registered=await chrome.scripting.getRegisteredContentScripts({ids:[id]});
-    return registered.some(s=>s.matches.includes(pattern)) &&
-      await chrome.permissions.contains({origins:[pattern]});
+    if (await registeredSite(id,pattern)) return true;
+    if (!message.temporary || message.kind==="save") return false;
+    const [proof]=await chrome.scripting.executeScript({
+      target:{tabId:sender.tab.id,documentIds:[sender.documentId]},
+      args:[sender.url],
+      func:url=>window===top && location.href===url && globalThis.cwardenFields?.temporary===url
+    });
+    return proof?.frameId===0 && proof.documentId===sender.documentId && proof.result===true;
   }
-  if (!await enabled()) throw Error();
+  if (!await enabled()) throw Error("siteAccess");
   if (message.kind==="save") {
     const {username,password,change}=message;
     if (typeof username!=="string" || typeof password!=="string" || !password ||
         password.length>8192 || username.length>320 || (!username&&!change)) throw Error();
     const reply=await chrome.runtime.sendNativeMessage("com.cwarden.bridge",
-      {origin,save:{username,password,change:change===true}});
+      {origin,page:sender.url,save:{username,password,change:change===true}});
     return {pending:reply?.pending===true};
   }
   if (!["list","pick","resume","fill"].includes(message.kind)) throw Error();
   const current=async()=>{
     const tab=await chrome.tabs.get(sender.tab.id);
-    return tab.active && tab.url===sender.url && await enabled();
+    if (!tab.active) throw Error("inactive");
+    if (tab.url!==sender.url) throw Error("pageChanged");
+    if (!await enabled()) throw Error("siteAccess");
   };
-  if (!await current()) throw Error();
-  const request={origin};
+  await current();
+  const request={origin,page:sender.url};
   if (message.kind!=="fill") {
     request.inline={action:message.kind,document:sender.documentId};
     if (message.kind==="pick" || message.kind==="resume") {
@@ -306,7 +388,8 @@ async function fieldRequest(message,sender) {
     }
   }
   const answer=await chrome.runtime.sendNativeMessage("com.cwarden.bridge",request);
-  if (!await current() || answer?.origin!==origin) throw Error();
+  await current();
+  if (answer?.origin!==origin) throw Error();
   if (["locked","busy","expired"].includes(answer.status)) return {status:answer.status};
   if (message.kind==="list") {
     if (answer.status!=="ok" || !Array.isArray(answer.rows)) throw Error();
@@ -318,10 +401,19 @@ async function fieldRequest(message,sender) {
   return {username:answer.username,password:answer.password};
 }
 if (chrome.runtime.onMessage) {
-  chrome.permissions.onRemoved.addListener(({origins})=>{if(origins) revokeSites(origins).catch(()=>{});});
+  chrome.permissions.onRemoved.addListener(({origins})=>{if(origins) syncSites().catch(()=>{});});
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+    if(message?.kind==="sites" && sender.id===chrome.runtime.id &&
+       sender.url===chrome.runtime.getURL("sites.html")){
+      syncSites(true).then(reply,()=>reply(null));
+      return true;
+    }
     if (!["fill","save","list","pick","resume"].includes(message?.kind)) return;
-    fieldRequest(message,sender).then(reply,()=>reply(null));
+    fieldRequest(message,sender).then(reply,error=>{
+      const status=error?.message;
+      reply(message.kind!=="save" && ["inactive","pageChanged","siteAccess"].includes(status)
+        ? {status} : null);
+    });
     return true;
   });
 }

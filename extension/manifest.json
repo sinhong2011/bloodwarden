@@ -3,11 +3,12 @@
   "name": "Cwarden",
   "default_locale": "en",
   "description": "__MSG_description__",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "minimum_chrome_version": "106",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArpLtvGV6S9AFCx3tTBsAB6I1pliPi5dsnvtNYtJZ7yhQlS3lZRl6tl7X80CFC63Wpyciw8zkx2/CG5RiPpka2mMjb2jeFrgu/+ELieQxerAtUdr7tQPfdC1nvhiSnDB+wOw66jsQ+1wqce8F7va1nvjVvjAx4Qm2O6BnKLuZ+I3f0eh32YQ39LS65b7Ga2PLNF2wTR8uB8S6v6+uxBGEEpja0LdDREioujFgI+BJeIQ4pz1jIpgNTgsuqoyfqNFRhy9Dt8eXHjQdYFF4Dgu5pyBus2KwgJ3u/CAlNo15h/WtILX+4MAXLW76pTSPJ1mOvuvp7dJdsg6fYxgDO3EljwIDAQAB",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "contextMenus"],
   "optional_host_permissions": ["https://*/*"],
+  "options_page": "sites.html",
   "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
   "action": { "default_title": "__MSG_fill__" },
   "background": { "service_worker": "worker.js" }

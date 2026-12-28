@@ -189,7 +189,7 @@ impl Browser {
                     });
                     let remove:Vec<_>=choices.iter().filter_map(|(id,on)|on.then_some(*id)).collect();
                     let n=remove.len();
-                    ui.row().w_fill().gap(10).items_center().children(|ui|{
+                    ui.row().w_fill().pr(68).gap(10).items_center().children(|ui|{
                         ui.text(localized!("已選取 {n} 筆","Selected · {n}")).muted().text_sm();
                         ui.spacer();
                         if ui.button(tr("取消")).ghost().clicked(){close=true;}
@@ -258,7 +258,7 @@ impl Browser {
     }
 }
 
-fn open_guide(url: &reqwest::Url) -> bool {
+pub(crate) fn open_guide(url: &reqwest::Url) -> bool {
     use std::ptr::null;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     if url.scheme() != "https"
@@ -269,7 +269,7 @@ fn open_guide(url: &reqwest::Url) -> bool {
         return false;
     }
     let wide: Vec<_> = url.as_str().encode_utf16().chain([0]).collect();
-    // The caller supplies a bundled guide or an HTTPS origin with a fixed path.
+    // Pass only a parsed HTTPS URL without embedded credentials to the shell.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),

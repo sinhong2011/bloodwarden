@@ -208,7 +208,17 @@ pub fn write(body: &mut V, key: &Key, item: &Item, old: Option<&Item>) -> Result
             data.insert("secureNoteType".into(), 0.into());
         }
     }
+    if let Some(sites) = item.changed_sites() {
+        let mut entries = Vec::new();
+        for (url, mode) in sites {
+            entries.push(C::serialized(&json!({"uri":url,"match":mode}))?);
+        }
+        data.insert("uris".into(), C::Array(entries));
+    }
     for &(name, _, _) in fields(item.kind) {
+        if name == "uri" && item.editor_rows.is_some() {
+            continue;
+        }
         let val = item.get(name);
         if old.is_some_and(|o| o.get(name) == val) {
             continue;
@@ -257,6 +267,27 @@ pub fn write(body: &mut V, key: &Key, item: &Item, old: Option<&Item>) -> Result
             },
         );
     }
+    if old.is_none() {
+        if item.editor_rows.is_none()
+            && item.kind == 1
+            && !item.get("uri").is_empty()
+            && !item.sites.is_empty()
+        {
+            let uris = list(data, "uris")?;
+            uris.clear();
+            for (idx, (url, mode)) in item.sites.iter().enumerate() {
+                let site = if idx == 0 { item.get("uri") } else { url };
+                uris.push(C::serialized(&json!({"uri":site,"match":mode}))?);
+            }
+        }
+        for c in &item.passkeys {
+            list(data, "fido2Credentials")?.push(C::serialized(&c.record(None)?)?);
+        }
+        for (date, pw) in &item.history {
+            list(root, "passwordHistory")?
+                .push(C::serialized(&json!({"lastUsedDate":date,"password":pw}))?);
+        }
+    }
     if let Some(m) = &item.merge {
         for c in &m.keys {
             list(data, "fido2Credentials")?.push(C::serialized(&c.record(None)?)?);
@@ -264,6 +295,46 @@ pub fn write(body: &mut V, key: &Key, item: &Item, old: Option<&Item>) -> Result
         for (date, pw) in &m.history {
             list(root, "passwordHistory")?
                 .push(C::serialized(&json!({"lastUsedDate":date,"password":pw}))?);
+        }
+    }
+    if let Some(value) = &item.api_key_update {
+        let index = old.context("missing item")?.api_key_index()?;
+        let field = list(root, "fields")?
+            .get_mut(index)
+            .context("missing field")?;
+        let map = field.as_map_mut().context("field")?;
+        ensure!(map.iter().any(|(k, v)| k.as_text() == Some("type")
+            && v.as_integer().is_some_and(|x| i128::from(x) == 1)));
+        let entry = map
+            .iter_mut()
+            .find(|(k, _)| k.as_text() == Some("value"))
+            .context("value")?;
+        entry.1 = C::Text(value.to_string());
+    }
+    if let Some(rows) = &item.editor_rows
+        && rows.fields_changed(item)
+    {
+        let list = list(root, "fields")?;
+        let original = std::mem::take(list);
+        for row in &rows.fields {
+            let mut record = row
+                .source
+                .and_then(|n| original.get(n))
+                .cloned()
+                .unwrap_or_else(|| C::Map(vec![("linkedId".into(), C::Null)]));
+            if row.kind <= 2 {
+                ensure!(!row.name.trim().is_empty(), "請填寫自訂欄位名稱");
+                let map = record.as_map_mut().context("field")?;
+                map.retain(|(k, _)| !matches!(k.as_text(), Some("name" | "value" | "type")));
+                map.extend([
+                    ("name".into(), row.name.trim().into()),
+                    ("value".into(), row.value.clone().into()),
+                    ("type".into(), row.kind.into()),
+                ]);
+            } else {
+                ensure!(row.source.is_some(), "無效的連結欄位");
+            }
+            list.push(record);
         }
     }
     for (name, value, hidden) in &item.additions {
@@ -400,6 +471,21 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn v2_editor() -> Result<()> {
+        let (key, data) = account();
+        let owner = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let mut old = None;
+        crate::item_fields::roundtrip(|item| {
+            let mut body = item.encode(old.as_ref(), &key, &owner)?;
+            body["id"] = json!(id);
+            let raw = json!({"profile":{"email":"test@example.test","id":owner,"accountKeys":data["accountKeys"]},"ciphers":[body]});
+            let v = Vault::decode(&raw, &key, "test@example.test")?;
+            old = v.get(id).cloned();
+            old.clone().context("missing v2 item")
+        })
+    }
+    #[test]
     fn v2_create_and_edit() -> Result<()> {
         let (key, data) = account();
         let owner = Uuid::new_v4();
@@ -409,6 +495,10 @@ mod tests {
             let mut item = Item::new();
             item.kind = kind;
             item.name = format!("範例 {kind}");
+            if kind == 2 {
+                item.additions
+                    .push(("api-key".into(), "original".into(), true));
+            }
             item.notes = "notes".into();
             for &(k, _, _) in fields(kind) {
                 item.data.insert(k, "test value".into());
@@ -424,6 +514,9 @@ mod tests {
             let mut new = old.clone();
             new.favorite = true;
             new.name.push('!');
+            if old.kind == 2 {
+                new.api_key_update = Some(zeroize::Zeroizing::new("changed-key".into()));
+            }
             new.data.insert("password", "changed".into());
             let mut body = new.encode(Some(old), &key, &owner)?;
             body["id"] = json!(old.id);
@@ -432,6 +525,8 @@ mod tests {
         let v = Vault::decode(&raw, &key, email)?;
         assert_eq!(v.items.len(), 8);
         assert!(v.items.iter().all(|i| i.favorite && i.name.ends_with('!')));
+        let note = v.items.iter().find(|i| i.kind == 2).unwrap();
+        assert_eq!(note.custom[note.api_key_index()?].1, "changed-key");
         assert_eq!(v.items[0].history[0].1, "test value");
         assert!(v.items[0].password_since.is_some());
         // Existing login without a password gains one today. No password

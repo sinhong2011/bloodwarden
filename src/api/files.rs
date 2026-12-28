@@ -11,13 +11,13 @@ use reqwest::blocking::multipart::{Form, Part};
 use std::{fs::File, io::Read};
 
 const MAX: u64 = 64 * 1024 * 1024;
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
-fn location(api: &str, link: &str) -> Result<Url> {
+pub(super) fn location(api: &str, link: &str) -> Result<Url> {
     let base = Url::parse(&format!("{api}/"))?;
     let url = base.join(link)?;
     ensure!(
@@ -47,7 +47,7 @@ fn location(api: &str, link: &str) -> Result<Url> {
     }
     bail!("附件網址不屬於目前伺服器或受支援的儲存服務")
 }
-fn multipart(name: String, data: Vec<u8>, key: Option<String>) -> Form {
+pub(super) fn multipart(name: String, data: Vec<u8>, key: Option<String>) -> Form {
     let form = Form::new();
     let form = match key {
         Some(k) => form.text("key", k),
@@ -62,6 +62,87 @@ fn encrypt(key: &Key, data: Vec<u8>) -> Result<(String, Vec<u8>)> {
     Ok((wrapped.to_string(), sealed.to_buffer()?))
 }
 impl Session {
+    pub(super) fn save_files(
+        &self,
+        id: Uuid,
+        original: &Item,
+        changes: Vec<crate::attachments::Prepared<'_>>,
+    ) -> Result<Vault> {
+        use sha2::{Digest, Sha256};
+        let mut v = self.sync()?;
+        let item = v.get(id).context("找不到項目")?;
+        ensure!(
+            item.editable()
+                && item.file_ids == original.file_ids
+                && item.attachments == original.attachments,
+            "附件已變更，請重新同步"
+        );
+        let base = format!("{}/ciphers/{id}/attachment", self.api);
+        let mut remove = Vec::new();
+        for change in changes {
+            let old = original.attachments.get(change.index);
+            if let Some(mut bytes) = change.data {
+                let item = v.get(id).context("找不到項目")?;
+                let individual = item_key(&item.raw, &self.key)?;
+                let key = individual.as_ref().unwrap_or(&self.key);
+                let digest = Sha256::digest(bytes.as_slice());
+                self.upload(&base, key, change.name, std::mem::take(&mut *bytes))?;
+                let next = self.sync()?;
+                let updated = next.get(id).context("找不到項目")?;
+                let fid = updated
+                    .file_ids
+                    .iter()
+                    .find(|f| !item.file_ids.contains(f) && valid_id(f))
+                    .context("找不到新附件")?;
+                let meta = updated.raw["attachments"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|x| x["id"] == *fid))
+                    .context("找不到附件資料")?;
+                ensure!(
+                    crate::vault::open(&meta["fileName"], key)? == change.name,
+                    "附件名稱無效"
+                );
+                if old.is_some() {
+                    // A reserved upload slot alone is not proof of a successful replacement.
+                    let downloaded = self.download(&base, fid, meta, key)?;
+                    ensure!(
+                        Sha256::digest(downloaded.as_slice()) == digest,
+                        "附件驗證失敗"
+                    );
+                }
+                v = next;
+            } else if !change.removed {
+                let name = &old.context("找不到附件")?.0;
+                (v, _) = self.files(
+                    &v,
+                    id,
+                    Operation::Rename(name.clone(), change.name.to_owned()),
+                )?;
+                continue;
+            }
+            if old.is_some() {
+                remove.push(
+                    original
+                        .file_ids
+                        .get(change.index)
+                        .filter(|fid| valid_id(fid))
+                        .context("附件識別碼無效")?,
+                );
+            }
+        }
+        if !remove.is_empty() {
+            for fid in &remove {
+                self.request(self.client.delete(format!("{base}/{fid}")))?;
+            }
+            v = self.sync()?;
+            ensure!(
+                v.get(id)
+                    .is_some_and(|i| remove.iter().all(|fid| !i.file_ids.contains(fid))),
+                "移除附件失敗"
+            );
+        }
+        Ok(v)
+    }
     fn upload(&self, base: &str, key: &Key, name: &str, data: Vec<u8>) -> Result<()> {
         let (wrapped, bytes) = encrypt(key, data)?;
         let encrypted = seal(name, key)?
@@ -115,7 +196,13 @@ impl Session {
         };
         put().context("上傳未確認，請先重新同步檢查附件狀態")
     }
-    fn download(&self, base: &str, fid: &str, meta: &V, key: &Key) -> Result<Zeroizing<Vec<u8>>> {
+    pub(super) fn download(
+        &self,
+        base: &str,
+        fid: &str,
+        meta: &V,
+        key: &Key,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let res = send(
             self.client
                 .get(format!("{base}/{fid}"))

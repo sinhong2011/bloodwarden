@@ -1,9 +1,12 @@
 //! Bitwarden password grant and encrypted vault operations. No token on disk.
+pub mod cloud;
 mod files;
+mod login;
 use crate::vault::{Item, Vault};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bitwarden_crypto::{HashPurpose, Kdf, MasterKey, SymmetricCryptoKey as Key};
+pub(crate) use login::Challenge;
 use reqwest::{
     Url,
     blocking::{Client, RequestBuilder, Response},
@@ -27,6 +30,7 @@ pub struct Login {
     pub offline: bool,
     pub save_cache: bool,
 }
+#[cfg_attr(test, derive(Clone))]
 pub struct Session {
     client: Client,
     api: String,
@@ -77,6 +81,7 @@ impl Ticket {
     }
 }
 pub enum Change {
+    Cloud(Box<cloud::Operation>),
     RefreshDraft(Uuid, String),
     Files(Uuid, crate::attachments::Operation),
     Sync,
@@ -84,6 +89,9 @@ pub enum Change {
     Move(Uuid, Action),
     Clean(Uuid, Vec<Uuid>),
     Folder(String),
+    Subfolder(String, String),
+    RenameFolder(String, String),
+    DeleteFolder(String),
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Action {
@@ -221,11 +229,18 @@ pub fn connect(login: Login) -> Result<(Session, Vault)> {
             v,
         ));
     }
+    let cloud = matches!(
+        api.as_str(),
+        "https://api.bitwarden.com" | "https://api.bitwarden.eu"
+    );
     let pre = |base: &str, suffix: &str| {
         send(
             client
                 .post(format!("{base}/accounts/prelogin{suffix}"))
-                .header("bitwarden-client-name", "cwarden")
+                .header(
+                    "bitwarden-client-name",
+                    if cloud { "cwarden" } else { "desktop" },
+                )
                 .json(&json!({"email":email})),
         )
     };
@@ -236,9 +251,15 @@ pub fn connect(login: Login) -> Result<(Session, Vault)> {
     if matches!(res.status().as_u16(), 404 | 405) {
         res = pre(&api, "")?;
     }
-    let mut params = json_response(res)?;
-    if let Some(settings) = params.get("kdfSettings").filter(|v| v.is_object()) {
-        params = json!({"kdf":settings["kdfType"],"kdfIterations":settings["iterations"],"kdfMemory":settings["memory"],"kdfParallelism":settings["parallelism"],"salt":params["salt"]});
+    let mut params = login::parameters(&json_response(res)?);
+    if cloud && let Some(salt) = params["salt"].as_str() {
+        let normalized = salt.trim().to_lowercase();
+        let sdk = normalized != email
+            && !normalized.is_empty()
+            && send(client.get(format!("{api}/config")))
+                .and_then(json_response)
+                .is_ok_and(|v| v["featureStates"]["pm-27060-password-prelogin-from-sdk"] == true);
+        params["salt"] = if sdk { V::String(normalized) } else { V::Null };
     }
     let master = derive(&login.password, &email, &params).context("無法衍生金鑰")?;
     let hash = Zeroizing::new(
@@ -269,19 +290,13 @@ pub fn connect(login: Login) -> Result<(Session, Vault)> {
         }
     }
     let mut req = client.post(format!("{identity}/connect/token")).form(&form);
-    if !matches!(login.server.as_str(), US | EU) {
+    if !cloud {
         req = req.header("auth-email", URL_SAFE_NO_PAD.encode(&email));
     }
     let res = send(req)?;
     if res.status() == 400 {
         let v = res.json::<V>().unwrap_or_default();
-        if v.get("TwoFactorProviders").is_some() || v.get("twoFactorProviders").is_some() {
-            bail!("需要兩步驟驗證，請輸入驗證器的動態碼");
-        }
-        if v.to_string().to_lowercase().contains("newdevice") {
-            bail!("請選擇新裝置驗證並輸入郵件中的驗證碼");
-        }
-        bail!("登入失敗，請檢查帳號、主密碼及驗證碼");
+        return Err(login::challenge(&v).into());
     }
     let mut tok = json_response(res)?;
     let wrapped = tok["Key"]
@@ -358,8 +373,59 @@ impl Session {
         let base = format!("{}/ciphers", self.api);
         let mut selected = None;
         let mut imported = None;
+        let renaming = matches!(change, Change::RenameFolder(..));
         match change {
+            Change::Cloud(op) => return self.cloud(vault, *op),
             Change::Sync => return self.sync().map(|v| (v, None)),
+            Change::Subfolder(id, name) | Change::RenameFolder(id, name) => {
+                let rename = renaming;
+                let (_, old) = vault
+                    .folders
+                    .iter()
+                    .find(|f| f.0 == id)
+                    .context("找不到資料夾")?;
+                let id = Uuid::parse_str(&id)?;
+                ensure!(!name.is_empty() && !name.contains('/'), "請輸入資料夾名稱");
+                let path = if rename {
+                    ensure!(
+                        !vault
+                            .folders
+                            .iter()
+                            .any(|f| f.1.starts_with(&format!("{old}/"))),
+                        "資料夾包含子資料夾"
+                    );
+                    old.rsplit_once('/')
+                        .map_or_else(|| name.clone(), |(base, _)| format!("{base}/{name}"))
+                } else {
+                    format!("{old}/{name}")
+                };
+                ensure!(!vault.folders.iter().any(|f| f.1 == path), "資料夾已存在");
+                let request = if rename {
+                    self.client.put(format!("{}/folders/{id}", self.api))
+                } else {
+                    self.client.post(format!("{}/folders", self.api))
+                };
+                self.request(request.json(&json!({"name":crate::vault::seal(&path,&self.key)?})))?;
+            }
+            Change::DeleteFolder(id) => {
+                let current = self.sync()?;
+                let (_, path) = current
+                    .folders
+                    .iter()
+                    .find(|f| f.0 == id)
+                    .context("找不到資料夾")?;
+                ensure!(
+                    vault.folders.iter().any(|f| f.0 == id && f.1 == *path)
+                        && !current.items.iter().any(|i| i.folder == id)
+                        && !current
+                            .folders
+                            .iter()
+                            .any(|f| f.1.starts_with(&format!("{path}/"))),
+                    "資料夾已變更或非空"
+                );
+                let id = Uuid::parse_str(&id)?;
+                self.request(self.client.delete(format!("{}/folders/{id}", self.api)))?;
+            }
             Change::Folder(name) => {
                 ensure!(!name.trim().is_empty(), "請輸入資料夾名稱");
                 let body = json!({"name":crate::vault::seal(name.trim(),&self.key)?});
@@ -392,6 +458,7 @@ impl Session {
                 )?;
             }
             Change::Save(item) => {
+                let files = crate::attachments::prepare(&item)?;
                 if let Some(m) = &item.merge {
                     let (fresh, _) = self.snapshot()?;
                     crate::review::validate(vault, &fresh, item.id, &[m.source])?;
@@ -404,6 +471,19 @@ impl Session {
                     self.client.post(base)
                 };
                 let response = json_response(self.request(req.json(&body))?)?;
+                if !files.is_empty() {
+                    let id = response["id"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .or_else(|| (!item.id.is_nil()).then_some(item.id));
+                    return id
+                        .context("缺少項目識別碼")
+                        .and_then(|id| {
+                            ensure!(item.id.is_nil() || item.id == id, "項目識別碼不符");
+                            Ok((self.save_files(id, &item, files)?, Some(id)))
+                        })
+                        .context(crate::attachments::PartialSave);
+                }
                 if let Some(m) = &item.merge
                     && !m.files.is_empty()
                 {
@@ -455,10 +535,63 @@ mod tests {
 #[cfg(test)]
 pub(crate) mod kiri_tests {
     use super::*;
+    pub(crate) fn clean_palette_fixture(s: &Session, marker: &str) -> Result<()> {
+        ensure!(marker.starts_with("Palette-") && marker[8..].parse::<Uuid>().is_ok());
+        let v = s.sync()?;
+        for i in v
+            .items
+            .iter()
+            .filter(|i| i.name == marker && i.get("username") == "palette-qa")
+        {
+            s.request(s.client.delete(format!("{}/ciphers/{}", s.api, i.id)))?;
+        }
+        let v = s.sync()?;
+        if let Some((id, _)) = v.folders.iter().find(|(_, name)| name == marker) {
+            s.apply(&v, Change::DeleteFolder(id.clone()))?;
+        }
+        let v = s.sync()?;
+        ensure!(
+            !v.items.iter().any(|i| i.name == marker)
+                && !v.folders.iter().any(|(_, name)| name == marker)
+        );
+        Ok(())
+    }
     #[test]
     #[ignore = "creates and removes unique examples of non-login types in Kiri"]
+    fn kiri_folders() -> Result<()> {
+        let (s, v) = fixture()?;
+        let name = Uuid::new_v4().to_string();
+        let (v, _) = s.apply(&v, Change::Folder(name.clone()))?;
+        let id = v
+            .folders
+            .iter()
+            .find(|f| f.1 == name)
+            .context("created folder")?
+            .0
+            .clone();
+        let (v, _) = s.apply(&v, Change::Subfolder(id.clone(), "Git".into()))?;
+        let child = v
+            .folders
+            .iter()
+            .find(|f| f.1 == format!("{name}/Git"))
+            .context("child folder")?
+            .0
+            .clone();
+        let (v, _) = s.apply(&v, Change::RenameFolder(child.clone(), "Tools".into()))?;
+        ensure!(
+            v.folders
+                .iter()
+                .any(|f| f.0 == child && f.1 == format!("{name}/Tools"))
+        );
+        let (v, _) = s.apply(&v, Change::DeleteFolder(child))?;
+        let (v, _) = s.apply(&v, Change::DeleteFolder(id.clone()))?;
+        ensure!(!v.folders.iter().any(|f| f.0 == id));
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires Kiri test vault"]
     fn kiri_types() -> Result<()> {
-        let (session, v) = connect(account("usagi"))?;
+        let (session, v) = fixture()?;
         for kind in 2..=8 {
             let mut i = Item::new();
             i.kind = kind;
@@ -488,6 +621,18 @@ pub(crate) mod kiri_tests {
         }
         Ok(())
     }
+    // Keep Kiri prelogin requests within the server's budget during the serial test suite.
+    // Only synthetic API fixtures reuse a session. UI sign-in tests always authenticate.
+    pub(crate) fn fixture() -> Result<(Session, Vault)> {
+        static SESSION: std::sync::Mutex<Option<Session>> = std::sync::Mutex::new(None);
+        let mut guard = SESSION.lock().unwrap();
+        if let Some(s) = guard.as_ref() {
+            return Ok((s.clone(), s.sync()?));
+        }
+        let (s, v) = connect(account("usagi"))?;
+        *guard = Some(s.clone());
+        Ok((s, v))
+    }
     pub(crate) fn account(name: &str) -> Login {
         Login {
             server: KIRI.into(),
@@ -507,7 +652,15 @@ pub(crate) mod kiri_tests {
     #[ignore = "requires Triwarden DevServer in Kiri"]
     fn kiri_read() -> Result<()> {
         for name in ["usagi", "hachiware"] {
-            let (_, v) = connect(account(name))?;
+            let (session, v) = if name == "usagi" {
+                fixture()?
+            } else {
+                connect(account(name))?
+            };
+            if name == "usagi" {
+                cloud::tests::kiri_send(&session, &v)?;
+                cloud::tests::kiri_import_org(&session, &v)?;
+            }
             println!(
                 "{name}: {} items, {} skipped, {} editable, {} shared",
                 v.items.len(),
@@ -531,7 +684,7 @@ pub(crate) mod kiri_tests {
     #[test]
     #[ignore = "uses only synthetic records on the local Kiri server"]
     fn kiri_merge_roundtrip() -> Result<()> {
-        let (session, v) = connect(account("usagi"))?;
+        let (session, v) = fixture()?;
         let mut ids = vec![];
         let result = crate::review::exercise(v, &mut ids, |v, ch| session.apply(v, ch));
         for id in ids {
@@ -546,7 +699,7 @@ pub(crate) mod kiri_tests {
     #[test]
     #[ignore = "uses only synthetic records on the local Kiri server"]
     fn kiri_duplicate_cleanup() -> Result<()> {
-        let (session, mut v) = connect(account("usagi"))?;
+        let (session, mut v) = fixture()?;
         let marker = Uuid::new_v4().to_string();
         let mut ids = vec![];
         let mut run = || -> Result<()> {
@@ -595,10 +748,124 @@ pub(crate) mod kiri_tests {
         }
         result
     }
+    // Opt-in companion for manual Windows Hello + OpenSSH/Git integration tests.
+    #[test]
+    #[ignore = "requires a dedicated Kiri SSH test directory"]
+    fn kiri_agent_fixture() -> Result<()> {
+        let Some(dir) = std::env::var_os("CWARDEN_AGENT_TEST_DIR") else {
+            return Ok(());
+        };
+        let dir = std::path::PathBuf::from(dir);
+        ensure!(dir.is_dir() && !dir.join("agent.pub").exists() && !dir.join("done").exists());
+        let (s, v) = fixture()?;
+        let key = ssh_key::PrivateKey::random(
+            &mut ssh_key::rand_core::UnwrapErr(ssh_key::getrandom::SysRng),
+            if std::env::var_os("CWARDEN_AGENT_RSA").is_some() {
+                ssh_key::Algorithm::Rsa { hash: None }
+            } else {
+                ssh_key::Algorithm::Ed25519
+            },
+        )?;
+        let name = format!("Cwarden SSH test {}", Uuid::new_v4());
+        let mut item = Item {
+            kind: 5,
+            name: name.clone(),
+            ..Default::default()
+        };
+        let public = key.public_key().to_openssh()?;
+        item.data.insert("publicKey", public.clone());
+        item.data.insert(
+            "keyFingerprint",
+            key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+        );
+        item.data.insert(
+            "privateKey",
+            key.to_openssh(ssh_key::LineEnding::LF)?.to_string(),
+        );
+        let (v, id) = s.apply(&v, Change::Save(Box::new(item)))?;
+        let id = id.context("fixture")?;
+        ensure!(v.get(id).is_some_and(|i| i.name == name));
+        let written = std::fs::write(dir.join("agent.pub"), format!("{public}\n"));
+        for _ in 0..1200 {
+            if written.is_err() || dir.join("done").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        s.request(s.client.delete(format!("{}/ciphers/{id}", s.api)))?;
+        ensure!(s.sync()?.get(id).is_none());
+        written?;
+        Ok(())
+    }
+    #[test]
+    #[ignore = "creates and removes an API key note in Kiri"]
+    fn kiri_api_key() -> Result<()> {
+        let (session, v) = fixture()?;
+        let name = format!("TEST_{}_TOKEN", Uuid::new_v4().simple());
+        let entries = crate::developer::env::parse(&format!("{name}=synthetic\nPATH=invalid"))?;
+        let (v, _) = session.apply(&v, crate::developer::env::import(entries)?)?;
+        let id = v
+            .items
+            .iter()
+            .find(|i| i.name == name)
+            .context("imported item")?
+            .id;
+        ensure!(v.get(id).is_some_and(|i| i.name == name));
+        let run = || -> Result<()> {
+            let mut i = v.get(id).unwrap().clone();
+            ensure!(i.custom[i.api_key_index()?].1 == "synthetic");
+            i.api_key_update = Some(zeroize::Zeroizing::new("rotated".into()));
+            let (v, _) = session.apply(&v, Change::Save(Box::new(i)))?;
+            let new = v.get(id).unwrap();
+            ensure!(new.custom[new.api_key_index()?].1 == "rotated" && new.custom.len() == 3);
+            Ok(())
+        };
+        let result = run();
+        session.request(
+            session
+                .client
+                .delete(format!("{}/ciphers/{id}", session.api)),
+        )?;
+        ensure!(session.sync()?.get(id).is_none());
+        result
+    }
+    #[test]
+    #[ignore = "requires Kiri DevServer"]
+    fn kiri_editor() -> Result<()> {
+        let (session, mut v) = fixture()?;
+        let mut created = None;
+        let result = crate::item_fields::roundtrip(|item| {
+            let (next, id) = session.apply(&v, Change::Save(Box::new(item)))?;
+            v = next;
+            created = created.or(id);
+            Ok(v.get(id.or(created).context("missing id")?)
+                .context("missing item")?
+                .clone())
+        });
+        if let Some(id) = created {
+            session.request(
+                session
+                    .client
+                    .delete(format!("{}/ciphers/{id}", session.api)),
+            )?;
+        }
+        result
+    }
+    #[test]
+    #[ignore = "requires Kiri DevServer"]
+    fn kiri_staged_files() -> Result<()> {
+        let (s, v) = fixture()?;
+        let mut created = None;
+        let result = crate::attachments::staged_roundtrip(&v, |v, c| s.apply(v, c), &mut created);
+        if let Some(id) = created {
+            s.request(s.client.delete(format!("{}/ciphers/{id}", s.api)))?;
+        }
+        result
+    }
     #[test]
     #[ignore = "creates and removes a unique test item in Kiri"]
     fn kiri_roundtrip() -> Result<()> {
-        let (session, v) = connect(account("usagi"))?;
+        let (session, v) = fixture()?;
         let mut i = Item::new();
         let marker = format!("Cwarden 測試 {}", Uuid::new_v4());
         i.name = marker.clone();

@@ -1,6 +1,8 @@
-//! Console front-end. No vault contents, keys or password arguments cross this boundary.
+//! Console front-end. Only explicit, approved reads return vault fields.
 #[path = "../generate.rs"]
 mod generate;
+#[path = "cw/install.rs"]
+mod install;
 use std::{
     env,
     process::{Command, ExitCode},
@@ -8,10 +10,10 @@ use std::{
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let cmd = args.next().unwrap_or_else(|| "help".into());
-    let mut app = Command::new(env::current_exe().unwrap().with_file_name("Cwarden.exe"));
+    let mut app = Command::new(env::current_exe().unwrap().with_file_name("cwarden.exe"));
     match cmd.to_str().unwrap_or_default() {
         "help" | "--help" | "-h" => println!(
-            "cw {}\n  open [file.kdbx]       Start Cwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  generate [--length N]  Generate a password locally (8-128)\n  generate --passphrase | --pin | --username\n  version                Print version",
+            "cw {}\n  open [file.kdbx]       Start Cwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  run --profile NAME     Request a saved tool launch in Cwarden\n  install | uninstall    Add/remove this directory in user PATH\n  list [QUERY]           List unlocked items after Windows Hello\n  get QUERY [--field F]  Print a field (default password) after Windows Hello\n  code QUERY             Print a current verification code after Windows Hello\n  generate [--length N]  Generate a password locally (8-128)\n  generate --passphrase | --pin | --username\n  version                Print version",
             env!("CARGO_PKG_VERSION")
         ),
         "version" | "--version" | "-V" => println!("{}", env!("CARGO_PKG_VERSION")),
@@ -62,6 +64,77 @@ fn main() -> ExitCode {
                 }
             };
             println!("{}", value.as_str());
+        }
+        "install" | "uninstall" if args.next().is_none() => {
+            if let Err(e) = install::run(cmd == "install") {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+            println!("User PATH ready. Reopen the terminal.");
+        }
+        "list" | "get" | "code" => {
+            use std::io::{IsTerminal, Write};
+            let Some(argv) = std::iter::once(cmd.clone())
+                .chain(args)
+                .map(|s| s.into_string().ok())
+                .collect::<Option<Vec<_>>>()
+            else {
+                return ExitCode::from(2);
+            };
+            if (cmd != "list" && argv.len() < 2) || argv.last().is_some_and(|a| a == "--field") {
+                eprintln!("Missing query or field. Use cw help.");
+                return ExitCode::from(2);
+            }
+            let Ok(result) = app
+                .arg("--read")
+                .arg(serde_json::to_string(&argv).unwrap())
+                .output()
+            else {
+                eprintln!("Cwarden.exe not found");
+                return ExitCode::FAILURE;
+            };
+            let data = zeroize::Zeroizing::new(result.stdout);
+            if !result.status.success() {
+                eprintln!("{}", String::from_utf8_lossy(&result.stderr).trim());
+                return ExitCode::FAILURE;
+            }
+            let mut out = std::io::stdout().lock();
+            let tty = out.is_terminal();
+            if tty
+                && !std::str::from_utf8(&data).is_ok_and(|s| {
+                    s.chars()
+                        .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                })
+            {
+                eprintln!("Value contains terminal control characters");
+                return ExitCode::FAILURE;
+            }
+            if out.write_all(&data).is_err()
+                || (tty && !data.ends_with(b"\n") && writeln!(out).is_err())
+            {
+                return ExitCode::FAILURE;
+            }
+        }
+        "run" => {
+            let (Some(flag), Some(name), None) = (args.next(), args.next(), args.next()) else {
+                return ExitCode::from(2);
+            };
+            let Some(name) = name.to_str().filter(|s| {
+                flag == "--profile"
+                    && (1..=48).contains(&s.len())
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            }) else {
+                return ExitCode::from(2);
+            };
+            let Ok(r) = app.args(["--cli", &format!("run {name}")]).output() else {
+                return ExitCode::FAILURE;
+            };
+            if !r.status.success() {
+                eprintln!("{}", String::from_utf8_lossy(&r.stderr).trim());
+                return ExitCode::FAILURE;
+            }
+            print!("{}", String::from_utf8_lossy(&r.stdout));
         }
         "open" => {
             if let Some(p) = args.next() {

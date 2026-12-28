@@ -9,8 +9,9 @@ if ($version -notmatch '^\d+\.\d+\.\d+$' -or (& ./target/release/cw.exe version)
 $stage = "dist/$version"
 $out = "dist/upload-$version"
 New-Item -ItemType Directory -Path $stage, $out | Out-Null
-$docs = @('README.md','LICENSE','NOTICE','LICENSE-APACHE','LICENSE-KEEPASS')
+$docs = @('README.md','README.zh-TW.md','LICENSE','NOTICE','LICENSE-APACHE','LICENSE-KEEPASS')
 Copy-Item -LiteralPath $docs -Destination $stage
+Copy-Item docs "$stage/docs" -Recurse
 Copy-Item target/release/cwarden.exe "$stage/Cwarden.exe"
 Copy-Item target/release/cw.exe "$stage/cw.exe"
 Copy-Item extension "$stage/extension" -Recurse
