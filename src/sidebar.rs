@@ -77,6 +77,8 @@ impl Browser {
     pub(crate) fn navigate(&mut self, page: Page) {
         self.page = page;
         self.audit = health::Filter::All;
+        self.audit_show_all_reuse = false;
+        self.codes_filter = codes_view::Filter::All;
         self.reveal_selection = true;
         self.search.clear();
         self.select(None);

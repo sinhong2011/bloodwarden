@@ -419,22 +419,6 @@ impl Cwarden {
                             }
                         });
                     }
-                    if offline && !v.local {
-                        ui.text(crate::lang::tr("正在查閱個人保險庫的離線副本。鎖定後重新登入即可同步。"))
-                            .muted()
-                            .text_sm();
-                    }
-                    if v.cache_error {
-                        ui.text(crate::lang::tr("無法更新離線副本，請檢查本機儲存空間。"))
-                            .text_color(t.danger);
-                    }
-                    if v.skipped > 0 {
-                        ui.text(crate::lang::localized!("有 {} 筆項目需要額外驗證或無法解密，已略過。","Skipped {} items that need verification or could not be decrypted.",
-                            v.skipped
-                        ))
-                        .muted()
-                        .text_sm();
-                    }
                     if let Some(p)=&mut b.cloud{
                         let mut close=false;
                         change=p.draw(ui,app.connection.as_ref().unwrap(),&mut app.clipboard,&server,&mut close);
@@ -456,6 +440,10 @@ impl Cwarden {
                         }
                     } else if b.page == Page::Generator {
                         generator(ui, &mut b.generator, &mut b.generated, &mut app.clipboard);
+                    } else if b.page == Page::Codes {
+                        change = b.codes_page(ui, v, &mut app.clipboard, offline || blocked);
+                    } else if b.page == Page::Audit {
+                        change = b.health_page(ui, v, &mut app.clipboard, offline || blocked);
                     } else {
 
                         ui.row().fill().gap(16).children(|ui| {
@@ -526,7 +514,7 @@ impl Cwarden {
 }
 
 impl Browser {
-    fn empty_message(&self, v: &Vault) -> &'static str {
+    pub(crate) fn empty_message(&self, v: &Vault) -> &'static str {
         use crate::lang::tr;
         if !self.search.is_empty() {
             return tr("沒有符合的項目");
