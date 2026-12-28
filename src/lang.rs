@@ -761,7 +761,9 @@ pub fn tr(value: &str) -> &str {
         "所有驗證碼" => "All codes",
         "尚無最近使用的驗證碼" => "No recently used codes",
         "還沒有動態驗證碼" => "No verification codes",
-        "點擊任一張驗證碼卡片複製後，會顯示在這裡。" => "Copy a code to see it here.",
+        "點擊任一張驗證碼卡片複製後，會顯示在這裡。" => {
+            "Copy a code to see it here."
+        }
         "在登入項目中加入一次性密碼金鑰後，驗證碼會顯示在這裡。" => {
             "Add a code secret to a login to see it here."
         }

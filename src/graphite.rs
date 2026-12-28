@@ -308,12 +308,7 @@ pub fn credentials(ui: &mut Ui<'_>, _v: &Vault, i: &Item, clip: &mut Clip, revea
 
 /// Triwarden-style unified metadata card: Websites, Type, Vault, Folder (breadcrumbs),
 /// Card expiry, Password health, and Notes — separated cleanly by dividers.
-pub fn info_card(
-    ui: &mut Ui<'_>,
-    v: &Vault,
-    i: &Item,
-    clip: &mut Clip,
-) -> Option<health::Filter> {
+pub fn info_card(ui: &mut Ui<'_>, v: &Vault, i: &Item, clip: &mut Clip) -> Option<health::Filter> {
     let t = ui.theme();
     let date = health::today();
     let vault = vault_name(v, i);
@@ -342,15 +337,25 @@ pub fn info_card(
             // Websites
             if !i.get("uri").is_empty() {
                 sep(ui);
-                ui.row().w_fill().px(16).py(8).items_center().children(|ui| {
-                    crate::view::website_row(ui, clip, i.get("uri"));
-                });
+                ui.row()
+                    .w_fill()
+                    .px(16)
+                    .py(8)
+                    .items_center()
+                    .children(|ui| {
+                        crate::view::website_row(ui, clip, i.get("uri"));
+                    });
             }
             for (uri, _) in i.sites.iter().skip(1) {
                 sep(ui);
-                ui.row().w_fill().px(16).py(8).items_center().children(|ui| {
-                    crate::view::website_row(ui, clip, uri);
-                });
+                ui.row()
+                    .w_fill()
+                    .px(16)
+                    .py(8)
+                    .items_center()
+                    .children(|ui| {
+                        crate::view::website_row(ui, clip, uri);
+                    });
             }
 
             // Type
@@ -471,7 +476,11 @@ pub fn info_card(
                     } else if let Some(g) = i.groups.reuse {
                         (
                             t.warning,
-                            crate::lang::localized!("重複使用（共 {} 筆）", "Reused in {} items", g.size),
+                            crate::lang::localized!(
+                                "重複使用（共 {} 筆）",
+                                "Reused in {} items",
+                                g.size
+                            ),
                             Some(health::Filter::SamePassword(g.id)),
                         )
                     } else if i.weak() {
@@ -549,29 +558,24 @@ pub fn info_card(
             // Notes (inside the bottom of the info card, matching Triwarden)
             if !i.notes.is_empty() {
                 sep(ui);
-                ui.column()
-                    .w_fill()
-                    .px(16)
-                    .py(12)
-                    .gap(6)
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().children(|ui| {
-                            ui.text(tr("筆記")).text_size(12).font_semibold().muted();
-                            ui.spacer();
-                            if ui
-                                .button(tr("複製筆記"))
-                                .icon(I::Copy)
-                                .small()
-                                .ghost()
-                                .icon_only()
-                                .tooltip(tr("複製筆記"))
-                                .clicked()
-                            {
-                                clip.copy(ui, &i.notes);
-                            }
-                        });
-                        ui.text(&i.notes).w_fill();
+                ui.column().w_fill().px(16).py(12).gap(6).children(|ui| {
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(tr("筆記")).text_size(12).font_semibold().muted();
+                        ui.spacer();
+                        if ui
+                            .button(tr("複製筆記"))
+                            .icon(I::Copy)
+                            .small()
+                            .ghost()
+                            .icon_only()
+                            .tooltip(tr("複製筆記"))
+                            .clicked()
+                        {
+                            clip.copy(ui, &i.notes);
+                        }
                     });
+                    ui.text(&i.notes).w_fill();
+                });
             }
         });
     open_health

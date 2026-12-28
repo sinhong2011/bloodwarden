@@ -61,9 +61,11 @@ fn issue_icon(filter: Filter) -> I {
 fn issue_color(filter: Filter, t: Theme) -> Color {
     match filter {
         Filter::Breached => t.danger,
-        Filter::Reused | Filter::SamePassword(_) | Filter::Weak | Filter::Http | Filter::Expiring => {
-            t.warning
-        }
+        Filter::Reused
+        | Filter::SamePassword(_)
+        | Filter::Weak
+        | Filter::Http
+        | Filter::Expiring => t.warning,
         Filter::TwoFactor => t.ring,
         Filter::Duplicate | Filter::SameLogin(_) | Filter::Old | Filter::All => t.muted_foreground,
     }
@@ -421,6 +423,7 @@ impl Browser {
         change
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn issue_card(
         &mut self,
         ui: &mut Ui<'_>,
@@ -441,17 +444,23 @@ impl Browser {
             .gap(0)
             .children(|ui| {
                 // Card header
-                ui.column().w_fill().px(16).pt(14).pb(10).gap(4).children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.icon(issue_icon(cat)).size(16).text_color(tint);
-                        ui.text(cat.title()).font_semibold();
-                        ui.badge(items.len().to_string());
+                ui.column()
+                    .w_fill()
+                    .px(16)
+                    .pt(14)
+                    .pb(10)
+                    .gap(4)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.icon(issue_icon(cat)).size(16).text_color(tint);
+                            ui.text(cat.title()).font_semibold();
+                            ui.badge(items.len().to_string());
+                        });
+                        let advice = issue_advice(cat);
+                        if !advice.is_empty() {
+                            ui.text(advice).text_sm().muted().w_fill();
+                        }
                     });
-                    let advice = issue_advice(cat);
-                    if !advice.is_empty() {
-                        ui.text(advice).text_sm().muted().w_fill();
-                    }
-                });
 
                 for &item in items {
                     ui.separator();
@@ -500,17 +509,25 @@ impl Browser {
             .border(1, edge(t))
             .gap(0)
             .children(|ui| {
-                ui.column().w_fill().px(16).pt(14).pb(10).gap(4).children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.icon(issue_icon(Filter::Reused)).size(16).text_color(tint);
-                        ui.text(Filter::Reused.title()).font_semibold();
-                        ui.badge(items.len().to_string());
+                ui.column()
+                    .w_fill()
+                    .px(16)
+                    .pt(14)
+                    .pb(10)
+                    .gap(4)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.icon(issue_icon(Filter::Reused))
+                                .size(16)
+                                .text_color(tint);
+                            ui.text(Filter::Reused.title()).font_semibold();
+                            ui.badge(items.len().to_string());
+                        });
+                        ui.text(issue_advice(Filter::Reused))
+                            .text_sm()
+                            .muted()
+                            .w_fill();
                     });
-                    ui.text(issue_advice(Filter::Reused))
-                        .text_sm()
-                        .muted()
-                        .w_fill();
-                });
 
                 for (gid, members) in &groups[..shown] {
                     ui.separator();
@@ -530,12 +547,7 @@ impl Browser {
                             .text_sm()
                             .font_semibold();
                             ui.spacer();
-                            if ui
-                                .button(tr("查看重用項目"))
-                                .small()
-                                .ghost()
-                                .clicked()
-                            {
+                            if ui.button(tr("查看重用項目")).small().ghost().clicked() {
                                 self.audit = Filter::SamePassword(*gid);
                             }
                         });
@@ -597,19 +609,25 @@ impl Browser {
             .border(1, edge(t))
             .gap(0)
             .children(|ui| {
-                ui.column().w_fill().px(16).pt(14).pb(10).gap(4).children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.icon(issue_icon(Filter::Duplicate))
-                            .size(16)
-                            .text_color(tint);
-                        ui.text(Filter::Duplicate.title()).font_semibold();
-                        ui.badge(items.len().to_string());
+                ui.column()
+                    .w_fill()
+                    .px(16)
+                    .pt(14)
+                    .pb(10)
+                    .gap(4)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.icon(issue_icon(Filter::Duplicate))
+                                .size(16)
+                                .text_color(tint);
+                            ui.text(Filter::Duplicate.title()).font_semibold();
+                            ui.badge(items.len().to_string());
+                        });
+                        ui.text(issue_advice(Filter::Duplicate))
+                            .text_sm()
+                            .muted()
+                            .w_fill();
                     });
-                    ui.text(issue_advice(Filter::Duplicate))
-                        .text_sm()
-                        .muted()
-                        .w_fill();
-                });
 
                 for (gid, members) in &groups {
                     ui.separator();
@@ -629,12 +647,7 @@ impl Browser {
                             .text_sm()
                             .font_semibold();
                             ui.spacer();
-                            if ui
-                                .button(tr("查看重複項目"))
-                                .small()
-                                .ghost()
-                                .clicked()
-                            {
+                            if ui.button(tr("查看重複項目")).small().ghost().clicked() {
                                 self.audit = Filter::SameLogin(*gid);
                             }
                         });
@@ -678,21 +691,12 @@ impl Browser {
                     match cat {
                         Filter::TwoFactor => {
                             if let Some(guide) = item.groups.guide
-                                && ui
-                                    .button(tr("設定指南"))
-                                    .small()
-                                    .outline()
-                                    .clicked()
+                                && ui.button(tr("設定指南")).small().outline().clicked()
                                 && let Ok(url) = reqwest::Url::parse(guide)
                             {
                                 review::open_guide(&url);
                             }
-                            if can_edit
-                                && ui
-                                    .button(tr("新增驗證碼"))
-                                    .small()
-                                    .outline()
-                                    .clicked()
+                            if can_edit && ui.button(tr("新增驗證碼")).small().outline().clicked()
                             {
                                 self.reveal = false;
                                 self.draft = Some(Box::new(item.clone()));
@@ -700,12 +704,7 @@ impl Browser {
                             }
                         }
                         Filter::Expiring => {
-                            if can_edit
-                                && ui
-                                    .button(tr("更新卡片"))
-                                    .small()
-                                    .outline()
-                                    .clicked()
+                            if can_edit && ui.button(tr("更新卡片")).small().outline().clicked()
                             {
                                 self.reveal = false;
                                 self.draft = Some(Box::new(item.clone()));
@@ -724,11 +723,7 @@ impl Browser {
                                         let fields = review::differences(item, other, v.local);
                                         (!fields.is_empty()).then_some((other.id, fields))
                                     })
-                                    && ui
-                                        .button(tr("合併欄位"))
-                                        .small()
-                                        .ghost()
-                                        .clicked()
+                                    && ui.button(tr("合併欄位")).small().ghost().clicked()
                                 {
                                     self.reveal = false;
                                     self.review =

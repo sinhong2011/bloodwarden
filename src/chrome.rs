@@ -443,10 +443,7 @@ impl Cwarden {
                             }
                         });
                         if notices.is_empty() {
-                            ui.text(tr("沒有待處理的通知"))
-                                .text_sm()
-                                .muted()
-                                .my(8);
+                            ui.text(tr("沒有待處理的通知")).text_sm().muted().my(8);
                         } else {
                             for (key, icon, color, title, body) in &notices {
                                 ui.row()

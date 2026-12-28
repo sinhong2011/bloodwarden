@@ -20,7 +20,11 @@ fn countdown_ring(ui: &mut Ui<'_>, size: i32, stroke: f32, left: u64, period: u6
     let t = ui.theme();
     let half = size as f32 / 2.0;
     let radius = half - stroke;
-    let arc_color = if warn { t.warning } else { Color::hex(0x589cd6) };
+    let arc_color = if warn {
+        t.warning
+    } else {
+        Color::hex(0x589cd6)
+    };
     let track = t.muted_foreground.alpha(0.25);
     let frac = (left as f32 / period.max(1) as f32).clamp(0.0, 1.0);
     ui.canvas(size, size).paint(move |p| {
@@ -157,95 +161,116 @@ impl Browser {
             search_theme.ring = t.ring.alpha(0.0);
             search_theme.accent = t.muted;
 
-            ui.row().w_fill().h(32).items_center().gap(8).children(|ui| {
-                if let Some((left, period)) = shared {
-                    ui.row()
+            ui.row()
+                .w_fill()
+                .h(32)
+                .items_center()
+                .gap(8)
+                .children(|ui| {
+                    if let Some((left, period)) = shared {
+                        ui.row()
+                            .h(32)
+                            .px(10)
+                            .gap(6)
+                            .items_center()
+                            .rounded(16)
+                            .bg(strong(t))
+                            .border(1, edge(t))
+                            .children(|ui| {
+                                countdown_ring(ui, 20, 2.5, left, period, left <= 5);
+                                ui.text(format!("{left}s"))
+                                    .text_sm()
+                                    .font_medium()
+                                    .tabular_nums(true)
+                                    .tooltip(tr("倒數結束時會更新所有相同週期的驗證碼"))
+                                    .text_color(if left <= 5 {
+                                        t.warning
+                                    } else {
+                                        t.muted_foreground
+                                    });
+                            });
+                    }
+
+                    // Filter pills (32px height, 16px capsule radius)
+                    ui.with_theme(pill_theme, |ui| {
+                        let mut pill = |ui: &mut Ui<'_>,
+                                        target: Filter,
+                                        icon: I,
+                                        label: &str,
+                                        count: usize| {
+                            let picked = self.codes_filter == target;
+                            let text = format!("{label}  {count}");
+                            let btn = ui.button(&text).icon(icon);
+                            let clicked = if picked {
+                                btn.primary().clicked()
+                            } else {
+                                btn.outline().clicked()
+                            };
+                            if clicked {
+                                self.codes_filter = target;
+                            }
+                        };
+                        pill(ui, Filter::All, I::Timer, tr("全部"), base.len());
+                        pill(
+                            ui,
+                            Filter::Recent,
+                            I::Refresh,
+                            tr("最近使用"),
+                            recent_ids.len(),
+                        );
+                        if has_orgs {
+                            let personal_count = base.iter().filter(|i| i.personal()).count();
+                            pill(
+                                ui,
+                                Filter::Personal,
+                                I::User,
+                                tr("個人保險庫"),
+                                personal_count,
+                            );
+                            for org in org_counts.keys() {
+                                let count = base
+                                    .iter()
+                                    .filter(|i| !i.personal() && i.org == *org)
+                                    .count();
+                                pill(ui, Filter::Org((*org).into()), I::Users, org, count);
+                            }
+                        }
+                    });
+
+                    ui.spacer();
+
+                    // Search input (exact 32px height, 16px capsule radius, matching chrome)
+                    let search = ui
+                        .row()
+                        .w(210)
                         .h(32)
-                        .px(10)
-                        .gap(6)
+                        .px(6)
                         .items_center()
                         .rounded(16)
                         .bg(strong(t))
                         .border(1, edge(t))
                         .children(|ui| {
-                            countdown_ring(ui, 20, 2.5, left, period, left <= 5);
-                            ui.text(format!("{left}s"))
-                                .text_sm()
-                                .font_medium()
-                                .tabular_nums(true)
-                                .tooltip(tr("倒數結束時會更新所有相同週期的驗證碼"))
-                                .text_color(if left <= 5 {
-                                    t.warning
-                                } else {
-                                    t.muted_foreground
-                                });
+                            ui.with_theme(search_theme, |ui| {
+                                ui.text_input(&mut self.search)
+                                    .unframed()
+                                    .w_fill()
+                                    .icon(I::Search)
+                                    .clearable()
+                                    .placeholder(tr("篩選驗證碼"))
+                                    .aria_label(tr("篩選驗證碼"))
+                                    .response()
+                            })
                         });
-                }
-
-                // Filter pills (32px height, 16px capsule radius)
-                ui.with_theme(pill_theme, |ui| {
-                    let mut pill = |ui: &mut Ui<'_>, target: Filter, icon: I, label: &str, count: usize| {
-                        let picked = self.codes_filter == target;
-                        let text = format!("{label}  {count}");
-                        let btn = ui.button(&text).icon(icon);
-                        let clicked = if picked {
-                            btn.primary().clicked()
-                        } else {
-                            btn.outline().clicked()
-                        };
-                        if clicked {
-                            self.codes_filter = target;
-                        }
-                    };
-                    pill(ui, Filter::All, I::Timer, tr("全部"), base.len());
-                    pill(ui, Filter::Recent, I::Refresh, tr("最近使用"), recent_ids.len());
-                    if has_orgs {
-                        let personal_count = base.iter().filter(|i| i.personal()).count();
-                        pill(ui, Filter::Personal, I::User, tr("個人保險庫"), personal_count);
-                        for (org, _) in &org_counts {
-                            let count = base
-                                .iter()
-                                .filter(|i| !i.personal() && i.org == *org)
-                                .count();
-                            pill(ui, Filter::Org((*org).into()), I::Users, org, count);
-                        }
+                    if std::mem::take(&mut self.focus_search)
+                        || ui.shortcut_pressed(Shortcut::command('f'))
+                    {
+                        ui.focus(&search);
+                        ui.select_text(&search, 0..self.search.len());
+                    }
+                    if search.focused() && !self.search.is_empty() && ui.key_pressed(Key::Escape) {
+                        self.search.clear();
                     }
                 });
-
-                ui.spacer();
-
-                // Search input (exact 32px height, 16px capsule radius, matching chrome)
-                let search = ui
-                    .row()
-                    .w(210)
-                    .h(32)
-                    .px(6)
-                    .items_center()
-                    .rounded(16)
-                    .bg(strong(t))
-                    .border(1, edge(t))
-                    .children(|ui| {
-                        ui.with_theme(search_theme, |ui| {
-                            ui.text_input(&mut self.search)
-                                .unframed()
-                                .w_fill()
-                                .icon(I::Search)
-                                .clearable()
-                                .placeholder(tr("篩選驗證碼"))
-                                .aria_label(tr("篩選驗證碼"))
-                                .response()
-                        })
-                    });
-                if std::mem::take(&mut self.focus_search)
-                    || ui.shortcut_pressed(Shortcut::command('f'))
-                {
-                    ui.focus(&search);
-                    ui.select_text(&search, 0..self.search.len());
-                }
-                if search.focused() && !self.search.is_empty() && ui.key_pressed(Key::Escape) {
-                    self.search.clear();
-                }
-            });
 
             // Scrollable grid of live code cards.
             let avail_w = ui.available_width().max(260.0);
@@ -351,9 +376,7 @@ impl Browser {
                 for &item in row_items {
                     ui.key(item.id, |ui| {
                         let current = tools::otp(item.get("totp"));
-                        let is_copied = self
-                            .codes_copied
-                            .is_some_and(|(id, _)| id == item.id);
+                        let is_copied = self.codes_copied.is_some_and(|(id, _)| id == item.id);
                         let mut pin_clicked = false;
                         let mut open_clicked = false;
                         let border_color = if is_copied { t.ring } else { edge(t) };
@@ -371,10 +394,7 @@ impl Browser {
                                 ui.row().w_fill().items_center().gap(10).children(|ui| {
                                     tile(ui, item, 32);
                                     ui.column().w_fill().gap(2).children(|ui| {
-                                        ui.text(&item.name)
-                                            .font_semibold()
-                                            .w_fill()
-                                            .truncate();
+                                        ui.text(&item.name).font_semibold().w_fill().truncate();
                                         ui.text(item_subtitle(item))
                                             .text_sm()
                                             .muted()

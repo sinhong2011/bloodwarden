@@ -391,109 +391,218 @@ impl Cwarden {
         // Keep the splitter inside the rounded window frame. Let the outer
         // surface paint the gutter all the way around both panes.
         ui.row().fill().px(5).pb(4).children(|ui| {
-            let mut content=|app:&mut Self,ui:&mut Ui<'_>|{
-            if app.epoch!=epoch || app.connection.is_none(){return;}
-            let b=&mut app.browser;
-            ui.column()
-                .fill()
-                .gap(8)
-                .p(4)
-                .disabled(busy)
-                .children(|ui| {
-                    if app.watch.stale{
-                        ui.row().w_fill().px(10).py(7).gap(9).rounded(7).items_center().bg(t.surface.mix(t.warning,0.13)).children(|ui|{
-                            ui.icon(I::Refresh).text_color(t.warning).size(16);
-                            ui.text(if !app.watch.issue.is_empty(){app.watch.issue.as_str()}else if editing{crate::lang::tr("外部檔案已變更。草稿仍在，已暫停儲存。")}else{crate::lang::tr("外部檔案已變更，正在重新載入。")}).text_sm().w_fill();
-                            if app.watch.issue.is_empty() && let Some(draft)=&b.draft&&ui.button(crate::lang::tr("保留草稿並同步")).small().primary().clicked(){
-                                change=Some(Change::RefreshDraft(draft.id,draft.folder.clone()));
+            let mut content = |app: &mut Self, ui: &mut Ui<'_>| {
+                if app.epoch != epoch || app.connection.is_none() {
+                    return;
+                }
+                let b = &mut app.browser;
+                ui.column()
+                    .fill()
+                    .gap(8)
+                    .p(4)
+                    .disabled(busy)
+                    .children(|ui| {
+                        if app.watch.stale {
+                            ui.row()
+                                .w_fill()
+                                .px(10)
+                                .py(7)
+                                .gap(9)
+                                .rounded(7)
+                                .items_center()
+                                .bg(t.surface.mix(t.warning, 0.13))
+                                .children(|ui| {
+                                    ui.icon(I::Refresh).text_color(t.warning).size(16);
+                                    ui.text(if !app.watch.issue.is_empty() {
+                                        app.watch.issue.as_str()
+                                    } else if editing {
+                                        crate::lang::tr("外部檔案已變更。草稿仍在，已暫停儲存。")
+                                    } else {
+                                        crate::lang::tr("外部檔案已變更，正在重新載入。")
+                                    })
+                                    .text_sm()
+                                    .w_fill();
+                                    if app.watch.issue.is_empty()
+                                        && let Some(draft) = &b.draft
+                                        && ui
+                                            .button(crate::lang::tr("保留草稿並同步"))
+                                            .small()
+                                            .primary()
+                                            .clicked()
+                                    {
+                                        change = Some(Change::RefreshDraft(
+                                            draft.id,
+                                            draft.folder.clone(),
+                                        ));
+                                    }
+                                    if editing
+                                        && app.watch.issue.is_empty()
+                                        && ui
+                                            .button(crate::lang::tr("放棄變更並重讀"))
+                                            .small()
+                                            .outline()
+                                            .clicked()
+                                    {
+                                        reload = true;
+                                    }
+                                    if !editing
+                                        && ui
+                                            .button(crate::lang::tr("重試"))
+                                            .small()
+                                            .outline()
+                                            .clicked()
+                                    {
+                                        change = Some(Change::Sync);
+                                    }
+                                });
+                        }
+                        if !app.error.is_empty() {
+                            ui.row().w_fill().gap(5).children(|ui| {
+                                ui.text(crate::lang::tr(&app.error))
+                                    .text_color(t.danger)
+                                    .w_fill();
+                                if icon_button(ui, I::Close, crate::lang::tr("關閉提示")) {
+                                    app.error.clear();
+                                }
+                            });
+                        }
+                        if let Some(p) = &mut b.cloud {
+                            let mut close = false;
+                            change = p.draw(
+                                ui,
+                                app.connection.as_ref().unwrap(),
+                                &mut app.clipboard,
+                                &server,
+                                &mut close,
+                            );
+                            if close {
+                                b.cloud = None;
                             }
-                            if editing && app.watch.issue.is_empty()&&ui.button(crate::lang::tr("放棄變更並重讀")).small().outline().clicked(){reload=true;}
-                            if !editing&&ui.button(crate::lang::tr("重試")).small().outline().clicked(){change=Some(Change::Sync);}
-                        });
-                    }
-                    if !app.error.is_empty() {
-                        ui.row().w_fill().gap(5).children(|ui| {
-                            ui.text(crate::lang::tr(&app.error)).text_color(t.danger).w_fill();
-                            if icon_button(ui, I::Close, crate::lang::tr("關閉提示")) {
+                        } else if b.review.is_some() {
+                            change = b.review_panel(ui, v, &mut app.clipboard, offline || blocked);
+                        } else if let Some(form) = &mut b.folder {
+                            let (op, cancel) = form.draw(ui, blocked);
+                            change = op;
+                            if cancel {
+                                b.folder = None;
+                            }
+                        } else if let Some(item) = &mut b.draft {
+                            let (save, cancel) = editor(ui, v, item, blocked, &mut b.editor_focus);
+                            if save {
+                                change = Some(Change::Save(item.clone()));
+                            }
+                            if cancel {
+                                b.draft = None;
                                 app.error.clear();
                             }
-                        });
-                    }
-                    if let Some(p)=&mut b.cloud{
-                        let mut close=false;
-                        change=p.draw(ui,app.connection.as_ref().unwrap(),&mut app.clipboard,&server,&mut close);
-                        if close{b.cloud=None;}
-                    }else if b.review.is_some(){
-                        change=b.review_panel(ui,v,&mut app.clipboard,offline||blocked);
-                    }else if let Some(form)=&mut b.folder{
-                        let (op,cancel)=form.draw(ui,blocked);
-                        change=op;
-                        if cancel{b.folder=None;}
-                    } else if let Some(item) = &mut b.draft {
-                        let (save, cancel) = editor(ui, v, item, blocked, &mut b.editor_focus);
-                        if save {
-                            change = Some(Change::Save(item.clone()));
-                        }
-                        if cancel {
-                            b.draft = None;
-                            app.error.clear();
-                        }
-                    } else if b.page == Page::Generator {
-                        generator(ui, &mut b.generator, &mut b.generated, &mut app.clipboard);
-                    } else if b.page == Page::Codes {
-                        change = b.codes_page(ui, v, &mut app.clipboard, offline || blocked);
-                    } else if b.page == Page::Audit {
-                        change = b.health_page(ui, v, &mut app.clipboard, offline || blocked);
-                    } else {
-
-                        ui.row().fill().gap(16).children(|ui| {
-                                if let Some((id,command))=b.list(ui, v, narrow, &section,offline||blocked) && let Some(i)=v.get(id){
-                                    change=b.run_item_command(ui,&mut app.clipboard,i,command);
+                        } else if b.page == Page::Generator {
+                            generator(ui, &mut b.generator, &mut b.generated, &mut app.clipboard);
+                        } else if b.page == Page::Codes {
+                            change = b.codes_page(ui, v, &mut app.clipboard, offline || blocked);
+                        } else if b.page == Page::Audit {
+                            change = b.health_page(ui, v, &mut app.clipboard, offline || blocked);
+                        } else {
+                            ui.row().fill().gap(16).children(|ui| {
+                                if let Some((id, command)) =
+                                    b.list(ui, v, narrow, &section, offline || blocked)
+                                    && let Some(i) = v.get(id)
+                                {
+                                    change = b.run_item_command(ui, &mut app.clipboard, i, command);
                                 }
 
                                 if let Some(item) = b.selected.and_then(|id| v.get(id)) {
                                     ui.key(item.id, |ui| {
                                         change = b
-                                            .detail(ui, v, item, &mut app.clipboard, offline||blocked)
+                                            .detail(
+                                                ui,
+                                                v,
+                                                item,
+                                                &mut app.clipboard,
+                                                offline || blocked,
+                                            )
                                             .or(change.take());
                                     });
                                 } else {
                                     ui.column().fill().center().gap(12).children(|ui| {
                                         ui.icon(I::Search).size(32).text_color(t.muted_foreground);
                                         ui.heading(b.empty_message(v));
-                                        if b.page!=Page::Audit&&!offline&&!blocked&&b.search.is_empty()&&ui.button(crate::lang::tr("新增項目")).primary().icon(I::Plus).clicked(){b.new_item();}
-                                        if !offline && !blocked && !busy
-                                            && matches!(b.page, Page::All | Page::Kind(1) | Page::Personal | Page::Folder(_) | Page::Favorites)
-                                            && let Some(prefill) = palette::LoginPrefill::parse(&b.search)
-                                            && ui.button(crate::lang::tr("新增登入資料")).icon(I::Plus).tooltip(&prefill.name).clicked()
+                                        if b.page != Page::Audit
+                                            && !offline
+                                            && !blocked
+                                            && b.search.is_empty()
+                                            && ui
+                                                .button(crate::lang::tr("新增項目"))
+                                                .primary()
+                                                .icon(I::Plus)
+                                                .clicked()
+                                        {
+                                            b.new_item();
+                                        }
+                                        if !offline
+                                            && !blocked
+                                            && !busy
+                                            && matches!(
+                                                b.page,
+                                                Page::All
+                                                    | Page::Kind(1)
+                                                    | Page::Personal
+                                                    | Page::Folder(_)
+                                                    | Page::Favorites
+                                            )
+                                            && let Some(prefill) =
+                                                palette::LoginPrefill::parse(&b.search)
+                                            && ui
+                                                .button(crate::lang::tr("新增登入資料"))
+                                                .icon(I::Plus)
+                                                .tooltip(&prefill.name)
+                                                .clicked()
                                         {
                                             prefill.start(b);
                                         }
-                                        if !b.search.is_empty() && ui.button(crate::lang::tr("清除搜尋")).clicked()
+                                        if !b.search.is_empty()
+                                            && ui.button(crate::lang::tr("清除搜尋")).clicked()
                                         {
                                             b.search.clear();
                                         }
                                     });
                                 }
                             });
-                    }
-                });
-            };
-            if self.collapsed {content(self,ui);}else{
-                let old=self.sidebar_width(width);
-                let mut size=old;
-                graphite::split(self,ui,&mut size,180,Self::sidebar_limit(width),|app,ui|{
-                    ui.column().fill().gap(5).px(8).pt(8).pb(4).children(|ui|{
-                        let nav_theme=t.with_radius(12);
-                        ui.with_theme(nav_theme,|ui|{
-                            ui.scroll().fill().gap(2).pr(9).disabled(busy||editing).children(|ui|{
-                                sidebar_action=app.browser.sidebar(ui,v,offline||blocked);
-                            });
-                        });
-                        app.account_card(ui);
+                        }
                     });
-                },content);
-                if size!=old{self.desktop.resize_sidebar(size.round() as u32);}
+            };
+            if self.collapsed {
+                content(self, ui);
+            } else {
+                let old = self.sidebar_width(width);
+                let mut size = old;
+                graphite::split(
+                    self,
+                    ui,
+                    &mut size,
+                    180,
+                    Self::sidebar_limit(width),
+                    |app, ui| {
+                        ui.column().fill().gap(5).px(8).pt(8).pb(4).children(|ui| {
+                            let nav_theme = t.with_radius(12);
+                            ui.with_theme(nav_theme, |ui| {
+                                ui.scroll()
+                                    .fill()
+                                    .gap(2)
+                                    .pr(9)
+                                    .disabled(busy || editing)
+                                    .children(|ui| {
+                                        sidebar_action =
+                                            app.browser.sidebar(ui, v, offline || blocked);
+                                    });
+                            });
+                            app.account_card(ui);
+                        });
+                    },
+                    content,
+                );
+                if size != old {
+                    self.desktop.resize_sidebar(size.round() as u32);
+                }
             }
         });
         if self.epoch != epoch || self.connection.is_none() {
@@ -1068,12 +1177,7 @@ pub(crate) fn website_row(ui: &mut Ui<'_>, clip: &mut Clip, value: &str) {
     });
 }
 
-fn fields_card(
-    ui: &mut Ui<'_>,
-    clip: &mut Clip,
-    rows: &[(&str, &str, bool)],
-    reveal: bool,
-) {
+fn fields_card(ui: &mut Ui<'_>, clip: &mut Clip, rows: &[(&str, &str, bool)], reveal: bool) {
     let t = ui.theme();
     ui.column()
         .w_fill()
@@ -1119,13 +1223,13 @@ fn data_row(
     let mut clicked = false;
     ui.row().w_fill().gap(10).items_center().children(|ui| {
         ui.column().gap(3).w_fill().children(|ui| {
-            ui.text(name)
-                .text_size(12)
-                .font_medium()
-                .muted()
-                .w_fill();
+            ui.text(name).text_size(12).font_medium().muted().w_fill();
             let text = ui
-                .text(if masked { "••••••••••" } else { value })
+                .text(if masked {
+                    "••••••••••"
+                } else {
+                    value
+                })
                 .w_fill();
             if secret {
                 text.mono();
@@ -2221,147 +2325,154 @@ fn files(
         .bg(strong(t))
         .border(1, edge(t))
         .children(|ui| {
-        ui.row().w_fill().items_center().gap(7).children(|ui| {
-            ui.icon(I::Paperclip)
-                .size(16)
-                .text_color(t.muted_foreground);
-            ui.text(crate::lang::localized!(
-                "附件  {}",
-                "Attachments  {}",
-                item.attachments.len()
-            ))
-            .font_semibold();
-            ui.spacer();
-            if !readonly {
-                if ui
-                    .button(crate::lang::tr("新增附件"))
-                    .small()
-                    .icon(I::Plus)
-                    .ghost()
-                    .clicked()
-                {
-                    ui.show_file_dialog(
-                        "add-files",
-                        if local {
-                            FileDialog::open_files()
-                        } else {
-                            FileDialog::open_file()
-                        },
-                    );
+            ui.row().w_fill().items_center().gap(7).children(|ui| {
+                ui.icon(I::Paperclip)
+                    .size(16)
+                    .text_color(t.muted_foreground);
+                ui.text(crate::lang::localized!(
+                    "附件  {}",
+                    "Attachments  {}",
+                    item.attachments.len()
+                ))
+                .font_semibold();
+                ui.spacer();
+                if !readonly {
+                    if ui
+                        .button(crate::lang::tr("新增附件"))
+                        .small()
+                        .icon(I::Plus)
+                        .ghost()
+                        .clicked()
+                    {
+                        ui.show_file_dialog(
+                            "add-files",
+                            if local {
+                                FileDialog::open_files()
+                            } else {
+                                FileDialog::open_file()
+                            },
+                        );
+                    }
+                    if let Some(paths) =
+                        ui.file_dialog_result("add-files").filter(|p| !p.is_empty())
+                    {
+                        op = Some(Operation::Add(paths.to_vec()));
+                    }
                 }
-                if let Some(paths) = ui.file_dialog_result("add-files").filter(|p| !p.is_empty()) {
-                    op = Some(Operation::Add(paths.to_vec()));
+            });
+            if !item.attachments.is_empty() {
+                small(
+                    ui,
+                    if offline {
+                        crate::lang::tr("連線後可下載附件。")
+                    } else if local {
+                        crate::lang::tr("匯出時會建立未加密的檔案。")
+                    } else {
+                        crate::lang::tr("顯示加密後大小。匯出檔案不含加密保護。")
+                    },
+                );
+            }
+            for (name, len) in &item.attachments {
+                ui.key(name, |ui| {
+                    ui.row()
+                        .w_fill()
+                        .px(10)
+                        .h(38)
+                        .gap(8)
+                        .items_center()
+                        .rounded(12)
+                        .bg(t.foreground.alpha(0.05))
+                        .hover(|s| s.bg(t.foreground.alpha(0.09)))
+                        .children(|ui| {
+                            ui.icon(I::File).size(16).text_color(t.ring);
+                            ui.text(name).w_fill().truncate().tooltip(name);
+                            small(ui, &attachments::size(*len));
+                            if !offline
+                                && icon_button(ui, I::DownloadLine, crate::lang::tr("匯出附件"))
+                            {
+                                let file = if attachments::safe_name(name) {
+                                    name.as_str()
+                                } else {
+                                    "attachment.bin"
+                                };
+                                ui.show_file_dialog(
+                                    "export",
+                                    FileDialog::save_file().file_name(file),
+                                );
+                            }
+                            if let Some(path) =
+                                ui.file_dialog_result("export").and_then(|v| v.first())
+                            {
+                                op = Some(Operation::Export(name.clone(), path.clone()));
+                            }
+                            if !readonly {
+                                if icon_button(ui, I::Edit, crate::lang::tr("重新命名附件")) {
+                                    *prompt = Some(Prompt::Rename(name.clone(), name.clone()));
+                                }
+                                if icon_button(ui, I::Trash, crate::lang::tr("移除附件")) {
+                                    *prompt = Some(Prompt::Remove(name.clone()));
+                                }
+                            }
+                        });
+                });
+            }
+            let mut cancel = false;
+            match prompt {
+                Some(Prompt::Remove(name)) => {
+                    ui.text(if local {
+                        crate::lang::localized!(
+                            "從目前項目移除「{name}」？歷史版本與備份仍會保留附件。",
+                            "Remove “{name}”? History and backups will retain the file."
+                        )
+                    } else {
+                        crate::lang::localized!(
+                            "從伺服器永久刪除附件「{name}」？",
+                            "Permanently delete “{name}” from the server?"
+                        )
+                    })
+                    .text_sm()
+                    .w_fill();
+                    ui.row().w_fill().gap(8).children(|ui| {
+                        cancel = ui.button(crate::lang::tr("取消")).ghost().clicked();
+                        if ui
+                            .button(crate::lang::tr("確認移除"))
+                            .danger()
+                            .disabled(readonly)
+                            .clicked()
+                        {
+                            op = Some(Operation::Remove(name.clone()));
+                        }
+                    });
                 }
+                Some(Prompt::Rename(old, new)) => {
+                    ui.row().w_fill().items_center().gap(7).children(|ui| {
+                        let enter = text_field(ui, |ui| {
+                            ui.text_input(new)
+                                .aria_label(crate::lang::tr("附件名稱"))
+                                .autofocus()
+                                .w_fill()
+                                .submitted()
+                        });
+                        let valid = !readonly && new != old && attachments::safe_name(new);
+                        cancel = ui.button(crate::lang::tr("取消")).ghost().clicked();
+                        if (ui
+                            .button(crate::lang::tr("重新命名"))
+                            .primary()
+                            .disabled(!valid)
+                            .clicked()
+                            || enter)
+                            && valid
+                        {
+                            op = Some(Operation::Rename(old.clone(), new.clone()));
+                        }
+                    });
+                }
+                None => {}
+            }
+            if cancel {
+                *prompt = None;
             }
         });
-        if !item.attachments.is_empty() {
-            small(
-                ui,
-                if offline {
-                    crate::lang::tr("連線後可下載附件。")
-                } else if local {
-                    crate::lang::tr("匯出時會建立未加密的檔案。")
-                } else {
-                    crate::lang::tr("顯示加密後大小。匯出檔案不含加密保護。")
-                },
-            );
-        }
-        for (name, len) in &item.attachments {
-            ui.key(name, |ui| {
-                ui.row()
-                    .w_fill()
-                    .px(10)
-                    .h(38)
-                    .gap(8)
-                    .items_center()
-                    .rounded(12)
-                    .bg(t.foreground.alpha(0.05))
-                    .hover(|s| s.bg(t.foreground.alpha(0.09)))
-                    .children(|ui| {
-                        ui.icon(I::File).size(16).text_color(t.ring);
-                        ui.text(name).w_fill().truncate().tooltip(name);
-                        small(ui, &attachments::size(*len));
-                        if !offline && icon_button(ui, I::DownloadLine, crate::lang::tr("匯出附件"))
-                        {
-                            let file = if attachments::safe_name(name) {
-                                name.as_str()
-                            } else {
-                                "attachment.bin"
-                            };
-                            ui.show_file_dialog("export", FileDialog::save_file().file_name(file));
-                        }
-                        if let Some(path) = ui.file_dialog_result("export").and_then(|v| v.first())
-                        {
-                            op = Some(Operation::Export(name.clone(), path.clone()));
-                        }
-                        if !readonly {
-                            if icon_button(ui, I::Edit, crate::lang::tr("重新命名附件")) {
-                                *prompt = Some(Prompt::Rename(name.clone(), name.clone()));
-                            }
-                            if icon_button(ui, I::Trash, crate::lang::tr("移除附件")) {
-                                *prompt = Some(Prompt::Remove(name.clone()));
-                            }
-                        }
-                    });
-            });
-        }
-        let mut cancel = false;
-        match prompt {
-            Some(Prompt::Remove(name)) => {
-                ui.text(if local {
-                    crate::lang::localized!(
-                        "從目前項目移除「{name}」？歷史版本與備份仍會保留附件。",
-                        "Remove “{name}”? History and backups will retain the file."
-                    )
-                } else {
-                    crate::lang::localized!(
-                        "從伺服器永久刪除附件「{name}」？",
-                        "Permanently delete “{name}” from the server?"
-                    )
-                })
-                .text_sm()
-                .w_fill();
-                ui.row().w_fill().gap(8).children(|ui| {
-                    cancel = ui.button(crate::lang::tr("取消")).ghost().clicked();
-                    if ui
-                        .button(crate::lang::tr("確認移除"))
-                        .danger()
-                        .disabled(readonly)
-                        .clicked()
-                    {
-                        op = Some(Operation::Remove(name.clone()));
-                    }
-                });
-            }
-            Some(Prompt::Rename(old, new)) => {
-                ui.row().w_fill().items_center().gap(7).children(|ui| {
-                    let enter = text_field(ui, |ui| {
-                        ui.text_input(new)
-                            .aria_label(crate::lang::tr("附件名稱"))
-                            .autofocus()
-                            .w_fill()
-                            .submitted()
-                    });
-                    let valid = !readonly && new != old && attachments::safe_name(new);
-                    cancel = ui.button(crate::lang::tr("取消")).ghost().clicked();
-                    if (ui
-                        .button(crate::lang::tr("重新命名"))
-                        .primary()
-                        .disabled(!valid)
-                        .clicked()
-                        || enter)
-                        && valid
-                    {
-                        op = Some(Operation::Rename(old.clone(), new.clone()));
-                    }
-                });
-            }
-            None => {}
-        }
-        if cancel {
-            *prompt = None;
-        }
-    });
     op
 }
 
