@@ -1,5 +1,5 @@
 // Run with Playwright Chromium and the synthetic public fixture from webauthn_roundtrip.
-const {chromium} = require(process.env.CWARDEN_PLAYWRIGHT || "playwright");
+const {chromium} = require(process.env.BLOODWARDEN_PLAYWRIGHT || "playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");

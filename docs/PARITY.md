@@ -1,4 +1,4 @@
-# Cwarden 0.10.0 與 Triwarden 的功能對照
+# Bloodwarden 與 Triwarden 的功能對照
 
 比對基準為 [Triwarden 83941f4](https://github.com/sinhong2011/triwarden/tree/83941f481300ac3255f3e7d95d5ced5351a3d4f9)。下表以使用者操作分類，列出已找到的差異。尚未逐項完成互通測試。表內 Swift 檔名對應上游 App/Sources、CLI 或 Packages/VaultCore/Sources。
 
@@ -21,17 +21,17 @@
 | 健檢 | 短密碼、跨帳號重用、HTTP 網址、重複登入、舊密碼、付款卡到期、分類篩選、命令面板與同組項目跳轉、手動 HIBP 前綴查詢、離線兩步驟提醒與設定指南、選取副本移至垃圾桶、逐欄合併、附件與通行金鑰複製、密碼歷程去重、引導更換與重用群組接續處理 | KPEX 單一金鑰限制、線上更新網站清單 | Watchtower、PwnedPasswords |
 | 帳戶安全 | 登入、鎖定、Hello | 指紋片語、裝置、變更 KDF 或主密碼、管理兩步驟、復原碼、緊急聯絡人 | AccountSecurityView、EmergencyAccessView |
 | 隱私 | 剪貼簿倒數、閒置及睡眠鎖定、隱藏視窗 | 螢幕分享保護、依帳號套用策略、無障礙與螢幕閱讀器完整驗證 | CaptureShield、AssistiveTech、Preferences |
-| Send | 尚無 | 文字、檔案和項目分享、連結管理 | SendView、SendCrypto |
-| 匯入及匯出 | 原生 KeePass 開啟、編輯、附件與備份 | 跨保險庫轉換、Bitwarden JSON/CSV、其他廠商、Credential Exchange | ImportExportView、ImportFormats、KeePassExport |
+| Send | 文字和檔案分享、連結管理 | 項目分享、正式雲端互通驗證 | SendView、SendCrypto |
+| 匯入及匯出 | 原生 KeePass 開啟、編輯、附件與備份，個人保險庫 Bitwarden JSON/CSV | 跨保險庫轉換、其他廠商、Credential Exchange | ImportExportView、ImportFormats、KeePassExport |
 | SSH Agent | Windows OpenSSH 命名管道、目前帳戶公開金鑰清單、Windows Hello 逐次核准、Ed25519 與 RSA SHA-512 的 SSH 登入和 Git SSHSIG 簽署 | 跨帳戶同時列出 SSH 金鑰、永久授權、RSA 遠端登入互通測試 | SSHAgent、SSHAgentService |
 | CLI 與工具 | cw open、status、show、hide、palette、sync、lock、generate、version、run --profile，PowerShell 工作階段捷徑、永久使用者 PATH 安裝、需 Hello 核准的 list/get/code | 瀏覽器安裝、終端機原地執行與串流輸出 | CLI/main.swift、CLIBridge、SecretsAgent、ToolsBrowserSelfTest |
 | Secrets 與開發者 | 跨帳戶混合綁定、工具偵測、.env 匯入、API 金鑰安全筆記、新增與更新、密碼或隱藏欄位多重綁定、DPAPI 本機設定、執行檔指紋、Windows Hello、限時授權與撤銷、主視窗狀態、工作階段紀錄 | 獨立螢幕頂端狀態列 | SecretsSettings、SettingsView、APIKeyTemplate、SecretsController |
 | 自架服務 | 自訂伺服器 URL 和系統信任鏈 | 專用憑證和自訂請求標頭 | ServerTrust、ServerEnvironment |
-| 外觀與語系 | Winc 亮暗外觀、繁中與英文、原版圖示和 Windows 標題 | 其他語言、剩餘錯誤訊息、減少動態與透明度、開機啟動、網站圖示 | SettingsView、Motion、IconStore |
+| 外觀與語系 | Blood 原生介面、亮暗外觀、繁中與英文、Bloodwarden 圖示和 Windows 標題 | 其他語言、剩餘錯誤訊息、減少動態與透明度、開機啟動、網站圖示 | SettingsView、Motion、IconStore |
 | 發行 | Windows CI、註解標籤、ZIP、擴充套件、來源碼與校驗值 | Windows 簽章、更新程式、商店發行 | Updater、docs/RELEASING.md |
 
 ## 驗證方式
 
-- 本機 Kiri、KeePass 測試副本和 CPUI 介面測試依 README 執行。遠端伺服器與真實帳號的結果須分開記錄。
+- 本機 Kiri、KeePass 測試副本和 Blood 介面測試依 README 執行。遠端伺服器與真實帳號的結果須分開記錄。
 - 測試全域鍵先以 `cw status` 確認 hotkeys，隱藏主視窗後叫出面板。開啟時 floating 應為 true、visible 應維持 false。Esc、第二次觸發或焦點離開後面板應收起。另測試鎖定、編輯中、重複綁定及重啟後的偏好。
 - 每次更新上游版本，重新核對 README、App/Sources/PaletteSettings.swift、CLI/main.swift、BrowserExtension 和各資料格式，更新有變動的列及測試。

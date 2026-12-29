@@ -1,9 +1,9 @@
 // Isolated top frame. Save prompts require persistent site opt-in.
 (() => {
-  if (window!==top || !isSecureContext || location.protocol!=="https:" || globalThis.cwardenFields) return;
+  if (window!==top || !isSecureContext || location.protocol!=="https:" || globalThis.bloodwardenFields) return;
   const lifetime = new AbortController();
   const on = (node,event,fn) => node.addEventListener(event,fn,{capture:true,signal:lifetime.signal});
-  const picker=globalThis.cwardenFields={temporary:null,open(url,persistent){
+  const picker=globalThis.bloodwardenFields={temporary:null,open(url,persistent){
     if (!available() || location.href!==url) return false;
     picker.temporary=persistent?null:url;
     const groups=[...document.forms].map(fields).filter(g=>g?.password);
@@ -104,38 +104,38 @@
     css.textContent=`
       *{box-sizing:border-box;font:13px/1.4 "Segoe UI","Microsoft JhengHei",sans-serif}
       button{cursor:pointer;background:transparent;border:none;color:inherit;padding:0}
-      .key{width:26px;height:26px;display:grid;place-items:center;background:#23272e;
-        border:1px solid #475364;border-radius:7px;color:#86b9fb}
-      .key:hover,.key:focus-visible,.key[aria-expanded=true]{background:#2c4468;outline:1px solid #6588b3;outline-offset:-1px}
-      aside{position:fixed;background:#1b1e24;color:#d4d8df;border:1px solid #414956;border-radius:12px;
+      .key{width:26px;height:26px;display:grid;place-items:center;background:#ad2145;
+        border:1px solid #9c1e41;border-radius:7px;color:#fff}
+      .key:hover,.key:focus-visible,.key[aria-expanded=true]{background:#971c3e;outline:1px solid #f48098;outline-offset:-1px}
+      aside{position:fixed;background:#1b1c22;color:#f3f3f5;border:1px solid #424247;border-radius:12px;
         box-shadow:0 10px 32px #080d1838,0 2px 6px #080d1824;overflow:hidden}
       header,footer{display:flex;align-items:center;gap:8px;padding:10px 13px}
       header{border-bottom:1px solid #343941}
-      strong{font-weight:600;color:#90bdf5}
-      small,footer{color:#a5b0c0;font-size:12px}
+      strong{font-weight:600;color:#ff9bb1}
+      small,footer{color:#aaaab4;font-size:12px}
       small,b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       header small{flex:1;text-align:right;direction:ltr}
       section{padding:5px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#495364 transparent}
       .entry{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px;border-radius:8px}
-      .entry:hover,.entry[aria-selected=true],.entry:focus-visible{background:#2c4468;color:#fff;outline:none}
-      i{display:grid;place-items:center;border-radius:8px;background:#293b56;color:#99c7ff;width:32px;height:32px;font-weight:600}
+      .entry:hover,.entry[aria-selected=true],.entry:focus-visible{background:#532839;color:#fff;outline:none}
+      i{display:grid;place-items:center;border-radius:8px;background:#412331;color:#ff9bb1;width:32px;height:32px;font-weight:600}
       .entry span{min-width:0;flex:1}
       b{font-size:14px;font-weight:600;unicode-bidi:plaintext}
       em{font-size:14px;color:#efce79;padding-right:6px}
       footer{border-top:1px solid #343941;padding:7px 13px;font-size:11px;justify-content:space-between}
-      footer button{color:#99c7ff;font-size:12px}
+      footer button{color:#ff9bb1;font-size:12px}
       footer button:hover{text-decoration:underline}
       p{margin:8px;line-height:1.55}
     `;
     const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
     const key=el("button");
-    key.className="key";key.type="button";key.setAttribute("aria-label",t("選擇 Cwarden 帳號","Choose a Cwarden login"));
+    key.className="key";key.type="button";key.setAttribute("aria-label",t("選擇 Bloodwarden 帳號","Choose a Bloodwarden login"));
     key.setAttribute("aria-haspopup","listbox");
     key.setAttribute("aria-expanded","false");
     key.innerHTML='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M14 14a6 6 0 1 0-4-4L3 17v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/></svg>';
     const card=el("aside"), head=el("header"),list=el("section"),foot=el("footer");
     card.hidden=true;
-    head.append(el("strong","Cwarden"),el("small",location.host));
+    head.append(el("strong","Bloodwarden"),el("small",location.host));
     const fallback=el("button",t("桌面選擇","Use desktop"));
     fallback.type="button";
     foot.append(el("span",t("↑↓ 選擇   Enter 填入   Esc 關閉","↑↓ Select   Enter Fill   Esc Close")),fallback);
@@ -178,12 +178,12 @@
       const messages={
         inactive:t("請切到這個分頁，再點一次帳號欄。","Switch to this tab and click the username field again."),
         pageChanged:t("頁面已變更，請重新載入後再試。","The page changed. Reload it and try again."),
-        siteAccess:t("請在 Cwarden 擴充功能中啟用此網站的欄位填入。","Enable inline fill for this site in the Cwarden extension."),
-        locked:t("保險庫已鎖定，請先在 Cwarden 解鎖。","Unlock your vault in Cwarden first."),
+        siteAccess:t("請在 Bloodwarden 擴充功能中啟用此網站的欄位填入。","Enable inline fill for this site in the Bloodwarden extension."),
+        locked:t("保險庫已鎖定，請先在 Bloodwarden 解鎖。","Unlock your vault in Bloodwarden first."),
         expired:t("清單已過期，請重新開啟。","List expired. Reopen to refresh."),
         busy:t("保險庫忙碌中，請稍後再試。","Vault busy. Try again shortly.")
       };
-      message(messages[status]||t("請開啟 Cwarden 並確認瀏覽器連線。","Open Cwarden and check the browser connection."));
+      message(messages[status]||t("請開啟 Bloodwarden 並確認瀏覽器連線。","Open Bloodwarden and check the browser connection."));
     }
     function highlight(n){
       at=n;
@@ -232,7 +232,7 @@
       if(pending||!valid()||card.hidden || (entry&&!shown.includes(entry)))return;
       const oldName=name?.value,seq=++epoch;
       pending=true;clearTimeout(state.timer);
-      message(entry?t("正在填入…","Filling…"):t("請在桌面選擇帳號","Choose a login in Cwarden"));
+      message(entry?t("正在填入…","Filling…"):t("請在桌面選擇帳號","Choose a login in Bloodwarden"));
       const answer=await request(entry?{kind:"pick",token:entry.token}:{kind:"fill"});
       pending=false;
       if(seq!==epoch||!valid()||oldName!==name?.value)return;
@@ -317,7 +317,7 @@
   const stop=message=>{
     if(message?.disable!=="https://"+location.hostname+"/*")return;
     observer.disconnect();lifetime.abort();hide();chrome.runtime.onMessage.removeListener(stop);
-    delete globalThis.cwardenFields;
+    delete globalThis.bloodwardenFields;
   };
   chrome.runtime.onMessage.addListener(stop);
   if(document.activeElement instanceof HTMLInputElement)show(document.activeElement);

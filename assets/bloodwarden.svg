@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Bloodwarden</title>
+  <defs>
+    <linearGradient id="ruby" x1="0.25" y1="0" x2="0.75" y2="1">
+      <stop stop-color="#ff5147"/>
+      <stop offset=".5" stop-color="#dc1e42"/>
+      <stop offset="1" stop-color="#970e39"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#ffe2e5"/>
+    </linearGradient>
+    <path id="shield" fill-rule="evenodd" d="
+      M128 31C152 47 180 55 202 58Q211 59 211 69V107
+      C211 161 180 201 128 225C76 201 45 161 45 107V69
+      Q45 59 54 58C76 55 104 47 128 31Z
+      M128 80A30 30 0 0 0 116 137.5L109 166
+      Q108 172 114 172H142Q148 172 147 166L140 137.5
+      A30 30 0 0 0 128 80Z"/>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#ruby)"/>
+  <use href="#shield" y="5" fill="#800025" opacity=".28"/>
+  <use href="#shield" fill="url(#porcelain)"/>
+</svg>

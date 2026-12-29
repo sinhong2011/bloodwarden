@@ -136,7 +136,7 @@ impl Browser {
             || self.confirm.is_some()
     }
 }
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn other_keepass(&self, path: &std::path::Path) -> Option<usize> {
         self.tabs
             .iter()
@@ -177,20 +177,20 @@ impl Cwarden {
     }
     pub fn title(&self) -> String {
         if self.locked {
-            return crate::lang::tr("已鎖定  —  Cwarden").into();
+            return crate::lang::tr("已鎖定  —  Bloodwarden").into();
         }
         if let Some(req) = &self.bridge.request {
             return if req.save.is_some() {
-                crate::lang::tr("確認儲存密碼  —  Cwarden")
+                crate::lang::tr("確認儲存密碼  —  Bloodwarden")
             } else if req.passkey.is_some() {
-                crate::lang::tr("確認通行金鑰  —  Cwarden")
+                crate::lang::tr("確認通行金鑰  —  Bloodwarden")
             } else {
-                crate::lang::tr("確認自動填入  —  Cwarden")
+                crate::lang::tr("確認自動填入  —  Bloodwarden")
             }
             .into();
         }
         let Some(c) = &self.connection else {
-            return crate::lang::tr("開啟保險庫  —  Cwarden").into();
+            return crate::lang::tr("開啟保險庫  —  Bloodwarden").into();
         };
         let state = if self.watch.stale {
             crate::lang::tr(" · 外部變更")
@@ -206,7 +206,7 @@ impl Cwarden {
         } else {
             source(self.server)
         };
-        format!("{name}{state}  —  Cwarden")
+        format!("{name}{state}  —  Bloodwarden")
     }
     fn take_tab(&mut self) -> Tab {
         self.dev.clear();

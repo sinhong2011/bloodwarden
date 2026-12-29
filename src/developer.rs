@@ -194,7 +194,7 @@ impl Developer {
         });
     }
 }
-impl Cwarden {
+impl Bloodwarden {
     fn scope(&self) -> String {
         let Some(c) = &self.connection else {
             return String::new();
@@ -244,7 +244,7 @@ impl Cwarden {
         self.dev.queue(Action::Launch(p));
         true
     }
-    pub fn developer_events(&mut self, app: &mut cpui::AppControl<'_>) {
+    pub fn developer_events(&mut self, app: &mut crate::blood::AppControl<'_>) {
         let reads = self.dev.prefs.reads && self.dev.controls_enabled();
         if reads && self.dev.terminal.is_none() && !self.dev.terminal_error {
             match bridge::terminal::listen(app.waker()) {
@@ -278,7 +278,7 @@ impl Cwarden {
             } else if let Ok(sign) = agent::Request::parse(msg, vault) {
                 self.dev.queue(Action::Sign(sign));
                 if !self.tray_open()
-                    && !app.is_window_visible(cpui::Window::MAIN)
+                    && !app.is_window_visible(crate::blood::Window::MAIN)
                     && let Some(tray) = &self.desktop.tray
                 {
                     self.open_tray(app, tray.anchor(), None);
@@ -361,11 +361,11 @@ impl Cwarden {
             self.dev.error = format!("{name} · {status}");
         }
     }
-    pub fn present_approval(&self, app: &mut cpui::AppControl<'_>) {
-        app.open_window(approval::window(), approval::options(self.logo.clone()));
+    pub fn present_approval(&self, app: &mut crate::blood::AppControl<'_>) {
+        app.open_window(approval::window(), approval::options());
         app.focus_window(approval::window());
     }
-    fn approve_dev(&mut self, wake: cpui::Waker) {
+    fn approve_dev(&mut self, wake: crate::blood::Waker) {
         if !self.dev_ready() {
             self.dev.cancel();
             return;
@@ -397,7 +397,7 @@ impl Cwarden {
         std::thread::spawn(move || {
             let result = (|| -> Result<_> {
                 if verify {
-                    hello::verify(window, &format!("Cwarden · {summary}"))?;
+                    hello::verify(window, &format!("Bloodwarden · {summary}"))?;
                 }
                 accounts::refresh(&mut sources)?;
                 let handle = profile.map(|p| p.prepare(&sources)).transpose()?;

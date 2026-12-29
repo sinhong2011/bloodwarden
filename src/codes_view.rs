@@ -1,10 +1,10 @@
 //! Dedicated full-page Verification Codes view (modeled on Triwarden's CodesPane).
 use super::*;
+use crate::blood::{IconName as I, Key, Shortcut};
 use crate::{
     graphite::{edge, strong, tile},
     lang::tr,
 };
-use cpui::{CursorIcon, IconName as I, Key, Shortcut};
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default, Clone, PartialEq, Eq)]
@@ -16,28 +16,12 @@ pub(crate) enum Filter {
     Org(String),
 }
 
-fn countdown_ring(ui: &mut Ui<'_>, size: i32, stroke: f32, left: u64, period: u64, warn: bool) {
+fn countdown_ring(ui: &mut Ui<'_>, size: i32, _stroke: f32, left: u64, period: u64, warn: bool) {
     let t = ui.theme();
-    let half = size as f32 / 2.0;
-    let radius = half - stroke;
-    let arc_color = if warn {
-        t.warning
-    } else {
-        Color::hex(0x589cd6)
-    };
+    let arc_color = if warn { t.warning } else { t.ring };
     let track = t.muted_foreground.alpha(0.25);
     let frac = (left as f32 / period.max(1) as f32).clamp(0.0, 1.0);
-    ui.canvas(size, size).paint(move |p| {
-        p.circle((half, half), radius, stroke, track);
-        let steps = 64usize;
-        let point = |n: usize| {
-            let a = std::f32::consts::TAU * frac * n as f32 / steps as f32;
-            (half + radius * a.sin(), half - radius * a.cos())
-        };
-        for n in 0..steps {
-            p.line(point(n), point(n + 1), stroke, arc_color);
-        }
-    });
+    ui.ring(size, frac, arc_color, track);
 }
 
 fn dominant_period(items: &[&Item]) -> Option<(u64, u64)> {
@@ -181,7 +165,7 @@ impl Browser {
                                 ui.text(format!("{left}s"))
                                     .text_sm()
                                     .font_medium()
-                                    .tabular_nums(true)
+                                    .tabular_nums()
                                     .tooltip(tr("倒數結束時會更新所有相同週期的驗證碼"))
                                     .text_color(if left <= 5 {
                                         t.warning
@@ -283,7 +267,7 @@ impl Browser {
                         } else {
                             I::Timer
                         })
-                        .size(32)
+                        .square(32)
                         .text_color(t.muted_foreground);
                         ui.heading(if !self.search.is_empty() {
                             tr("沒有符合的項目")
@@ -307,12 +291,12 @@ impl Browser {
                 } else {
                     if !pinned.is_empty() {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.icon(I::Star).size(13).text_color(t.warning);
+                            ui.icon(I::Star).square(13).text_color(t.warning);
                             ui.text(tr("我的最愛")).font_semibold().text_sm();
                             ui.text(pinned.len().to_string())
                                 .text_sm()
                                 .muted()
-                                .tabular_nums(true);
+                                .tabular_nums();
                         });
                         self.codes_grid(
                             ui,
@@ -335,7 +319,7 @@ impl Browser {
                                     ui.text(rest.len().to_string())
                                         .text_sm()
                                         .muted()
-                                        .tabular_nums(true);
+                                        .tabular_nums();
                                 });
                         }
                     }
@@ -402,7 +386,7 @@ impl Browser {
                                             .truncate();
                                     });
                                     ui.icon(if is_copied { I::Check } else { I::Copy })
-                                        .size(14)
+                                        .square(14)
                                         .text_color(if is_copied {
                                             t.success
                                         } else {
@@ -444,7 +428,7 @@ impl Browser {
                                             ui.text(format_code(code))
                                                 .text_size(26)
                                                 .font_semibold()
-                                                .tabular_nums(true)
+                                                .tabular_nums()
                                                 .text_color(if *left <= 5 {
                                                     t.warning
                                                 } else {
@@ -470,9 +454,6 @@ impl Browser {
                                     });
                             });
 
-                        if card.hovered() {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
                         if !self.editing()
                             && let Some(cmd) = item_menu::menu(ui, &card, item, v.local, readonly)
                         {

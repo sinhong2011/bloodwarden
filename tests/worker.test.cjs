@@ -83,6 +83,7 @@ function fixture() {
   return state;
 }
 test("manifest identity and click-only permissions", ()=>{
+  assert.equal(manifest.name,"Bloodwarden");
   const id=require("node:crypto").createHash("sha256").update(Buffer.from(manifest.key,"base64"))
     .digest("hex").slice(0,32).replace(/./g,x=>String.fromCharCode(97+parseInt(x,16)));
   assert.equal(id,"cfpfkfdmecmlkcefnlmkfcpjdafnlcki");

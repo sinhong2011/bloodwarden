@@ -374,7 +374,7 @@ mod tests {
             ro.apply(&v, edit(Operation::Remove("報表.bin".into())))
                 .is_err()
         );
-        if std::env::var_os("CWARDEN_INTEROP_TEST").is_some() {
+        if std::env::var_os("BLOODWARDEN_INTEROP_TEST").is_some() {
             std::fs::copy(path, ".build/attachments.kdbx")?;
         }
         Ok(())

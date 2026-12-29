@@ -7,7 +7,7 @@ pub(super) fn actions_button(ui: &mut Ui<'_>) -> bool {
         .tooltip("Tab")
         .clicked()
 }
-impl Cwarden {
+impl Bloodwarden {
     pub(super) fn quick_actions(&self, p: &Palette, index: usize, i: &Item) -> Vec<Row> {
         let mut rows = vec![];
         let id = i.id;
@@ -239,7 +239,7 @@ impl Cwarden {
                         })
                         .hover(|s| s.bg(t.selection))
                         .children_with_response(|ui| {
-                            ui.icon(row.icon).size(16).text_color(
+                            ui.icon(row.icon).square(16).text_color(
                                 if matches!(row.target, Target::Run(_, _, Cmd::Move(Action::Trash)))
                                 {
                                     t.danger

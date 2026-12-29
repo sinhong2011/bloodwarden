@@ -1,5 +1,5 @@
 use super::*;
-use cpui::FileDialog;
+use crate::blood::FileDialog;
 use settings::{Pane, group, small};
 pub(super) fn l(zh: &'static str, en: &'static str) -> &'static str {
     if lang::english() { en } else { zh }
@@ -39,7 +39,7 @@ pub(crate) fn key_item(service: &str, variable: &str, key: String) -> Item {
         ..Default::default()
     }
 }
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn developer_ui(&mut self, ui: &mut Ui<'_>) {
         let mut prefs = self.dev.prefs.clone();
         if self.dev.broken {
@@ -66,7 +66,7 @@ impl Cwarden {
                     .button(l("開啟設定指南", "Start setup guide"))
                     .small()
                     .ghost()
-                    .icon(cpui::IconName::ChevronRight)
+                    .icon(crate::blood::IconName::ChevronRight)
                     .clicked()
             {
                 self.settings_tab = Pane::Secrets;
@@ -178,7 +178,7 @@ impl Cwarden {
                             .button(l("複製設定", "Copy setup"))
                             .small()
                             .w(108)
-                            .icon(cpui::IconName::Copy)
+                            .icon(crate::blood::IconName::Copy)
                             .clicked()
                         {
                             self.clipboard.copy(
@@ -194,8 +194,8 @@ impl Cwarden {
                     small(
                         ui,
                         l(
-                            "請將 cw.exe 放在 Cwarden.exe 旁。",
-                            "Place cw.exe beside Cwarden.exe.",
+                            "請將 cw.exe 放在 Bloodwarden.exe 旁。",
+                            "Place cw.exe beside Bloodwarden.exe.",
                         ),
                     );
                 }
@@ -206,7 +206,10 @@ impl Cwarden {
             toggle(
                 ui,
                 &mut prefs.ssh,
-                l("使用 Cwarden 作為 SSH 代理", "Use Cwarden as SSH agent"),
+                l(
+                    "使用 Bloodwarden 作為 SSH 代理",
+                    "Use Bloodwarden as SSH agent",
+                ),
                 l(
                     "使用目前保險庫的 Ed25519 和 RSA 金鑰。每次簽署都須 Windows Hello。",
                     "Use Ed25519 and RSA keys from this vault. Each signature requires Windows Hello.",
@@ -230,7 +233,7 @@ impl Cwarden {
                     .clicked()
                 {
                     self.clipboard
-                        .copy(ui, "Host *\n  IdentityAgent //./pipe/Cwarden.SSH");
+                        .copy(ui, "Host *\n  IdentityAgent //./pipe/Bloodwarden.SSH");
                 }
                 if ui
                     .button(l("複製 PowerShell 指令", "Copy PowerShell"))
@@ -641,10 +644,7 @@ impl Cwarden {
                                 .clicked()
                             {
                                 if self.request_tool(&p.name, false) {
-                                    ui.open_window(
-                                        approval::window(),
-                                        approval::options(self.logo.clone()),
-                                    );
+                                    ui.open_window(approval::window(), approval::options());
                                 } else {
                                     self.dev.error = tr("金鑰欄位無法使用").into();
                                 }
@@ -839,7 +839,7 @@ fn editor(ui: &mut Ui<'_>, p: &mut Profile, accounts: &Accounts, existing: bool)
         p.bindings.push(Default::default());
     }
 }
-impl Cwarden {
+impl Bloodwarden {
     fn import_ui(&mut self, ui: &mut Ui<'_>, writable: bool) -> bool {
         if let Some(path) = ui.file_dialog_result("dotenv").and_then(|p| p.first()) {
             self.dev.error.clear();

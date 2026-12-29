@@ -81,7 +81,7 @@ fn keepass_profile_launch() -> Result<()> {
     let (other_v, id2) = second.apply(&other_v, Change::Save(Box::new(login)))?;
     let other_scope = format!("{}|{}", other_v.owner, other.path.display());
     let v = store.developer_snapshot(&v)?;
-    let mut app = Cwarden::new();
+    let mut app = Bloodwarden::new();
     app.local = form;
     app.server = 4;
     app.tabs.push(workspace::Tab {
@@ -200,7 +200,7 @@ fn keepass_profile_launch() -> Result<()> {
 
 #[test]
 fn tray_ssh_review() -> Result<()> {
-    use cpui_test::{Harness, Role, Setup};
+    use crate::blood::test::{Harness, Role, Setup};
     let dir = tempfile::tempdir()?;
     let (store, mut vault) = local::Form {
         path: dir.path().join("SSH QA.kdbx"),
@@ -218,7 +218,7 @@ fn tray_ssh_review() -> Result<()> {
         .insert("keyFingerprint", "SHA256:demo-fingerprint".into());
     vault.items.push(i);
     vault.index();
-    let mut app = Cwarden::new();
+    let mut app = Bloodwarden::new();
     app.connection = Some(Connection {
         session: Arc::new(Backend::Local(store)),
         vault: Arc::new(vault),
@@ -241,8 +241,7 @@ fn tray_ssh_review() -> Result<()> {
     }));
     assert!(app.dev_available(true) && !app.dev_ready());
     let mut h = Harness::with(Setup::new().size(480, 302).theme(theme(true)), app);
-    h.ctx
-        .set_windows(palette::window(), &[cpui::Window::MAIN, palette::window()]);
+    h.show(palette::window());
     h.frame();
     h.frame();
     h.get(Role::Button, "使用 Windows Hello 核准");
@@ -250,9 +249,7 @@ fn tray_ssh_review() -> Result<()> {
     h.resize(480, 506);
     h.frame();
     assert!(h.app.dev.pending.as_ref().unwrap().expanded);
-    if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-        h.assert_snapshot("tray-ssh");
-    }
+    h.assert_scene("tray-ssh");
     h.click(Role::Button, tr("取消"));
     h.frame();
     assert!(!h.app.dev.busy() && matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));

@@ -1,0 +1,20 @@
+Package {
+    name: "bloodwarden"
+    version: "0.10.1"
+    windows: Windows { icon: "bloodwarden.ico", product: "Bloodwarden", description: "Bloodwarden" }
+    entry: "bloodwarden.main"
+    toolchain: "0.0.26"
+    caps: []
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["bw_*"]
+        common: Link { lib_dirs: ["lib"], libs: ["bloodwarden"] }
+        windows: Link {
+            libs: ["comctl32", "shell32", "uxtheme", "msimg32", "wininet", "ktmw32", "advapi32", "bcrypt", "crypt32", "iphlpapi", "ncrypt", "ntdll", "secur32", "userenv", "ws2_32", "dbghelp", "comdlg32", "dwmapi", "runtimeobject", "windowsapp", "ole32", "oleaut32", "user32", "gdi32", "shlwapi", "propsys", "wtsapi32", "synchronization"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    } }
+}

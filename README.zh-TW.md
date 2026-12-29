@@ -1,14 +1,18 @@
-# Cwarden for Windows
+# Bloodwarden for Windows
 
 [English](README.md) · 繁體中文
 
-Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Winc](https://github.com/DEEIX-AI/Winc) 的 Day 和 Night 配色，模糊搜尋移植自 Winc 的快速開啟功能。Bitwarden 工作流程對照 [Triwarden](https://github.com/sinhong2011/triwarden)，本機檔案和金鑰檔流程參考 [Keyguard](https://github.com/AChep/keyguard-app)。這是尚未經過獨立安全審查的開發預覽版，請使用測試帳號或保險庫副本。
+Bloodwarden 是 Windows x64 原生密碼管理器。[Blood 桌面介面](desktop/) 連接 [Rust 保險庫核心](src/lib.rs)。配色與模糊搜尋參考 [Winc](https://github.com/DEEIX-AI/Winc)，Bitwarden 工作流程對照 [Triwarden](https://github.com/sinhong2011/triwarden)，本機檔案和金鑰檔流程參考 [Keyguard](https://github.com/AChep/keyguard-app)。這是尚未經過獨立安全審查的開發預覽版，請使用測試帳號或保險庫副本。
 
-[下載 Windows x64 預覽版](https://github.com/sinhong2011/cwarden/releases/latest) · [發行流程](docs/RELEASING.md) · [Triwarden 功能對照](docs/PARITY.md)
+[建置與驗證](#建置與驗證) · [歷次發行](https://github.com/sinhong2011/bloodwarden/releases) · [發行流程](docs/RELEASING.md) · [Triwarden 功能對照](docs/PARITY.md)
 
-解壓縮完整的 Windows 套件，執行 `Cwarden.exe`。套件未簽署，可用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇 English 或繁體中文。部分底層錯誤訊息仍為原文。
+截至 0.10.1 的發行包仍使用舊版 Cwarden 介面。要使用 Blood 介面，請依下方步驟建置並執行 `target/release/Bloodwarden.exe`。若使用 Bloodwarden 發行包，請用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt，再解壓縮整個 Windows 套件。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇 English 或繁體中文。部分底層錯誤訊息仍為原文。
 
-![英文介面，以範例資料展示 KeePass 保險庫](docs/screenshots/vault.png)
+**從 Cwarden 升級**　先結束舊版程式。Bloodwarden 沿用 `%LOCALAPPDATA%\Cwarden` 內的檔案、`HKCU\Software\Cwarden` 設定和 KeePass 自訂欄位名稱。請在設定重新連接瀏覽器以登錄新執行檔，並在各個瀏覽器設定檔重新載入擴充套件。擴充套件 ID 與 `com.cwarden.bridge` 主機名稱維持不變。若有使用 SSH 代理，請把路徑改成 `\\.\pipe\Bloodwarden.SSH`。
+
+![繁體中文介面，以範例資料展示 KeePass 保險庫](docs/screenshots/zh-vault.png)
+
+保險庫、設定、命令面板和核准畫面共用同一個視窗。關閉面板會回到先前的畫面。若主視窗原本已隱藏，關閉命令面板後會回到系統匣。
 
 ## 命令面板、系統匣與 CLI
 
@@ -18,15 +22,15 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 
 - **從搜尋建立登入資料**　在可寫入的保險庫按 Ctrl+K，輸入找不到的名稱或網站，選「新增登入資料」。例如輸入 `www.example.org/login` 會預填名稱 `example.org` 和網站 `https://www.example.org`。網址不保留路徑、查詢參數和片段。若有同名命令，命令優先。主清單的「所有項目」、登入資料、個人保險庫、我的最愛和資料夾搜尋無結果時也可建立。確認草稿後按 Ctrl+S 才會寫入。
 - **只找命令**　在一般命令面板輸入 `>`，可排除保險庫項目。例如輸入 `> 新增安全筆記`，英文介面使用 `> New Secure Note`。KeePass 可新增登入資料和安全筆記，Bitwarden 可新增八種項目。自動填入專用模式保留原有行為。
-- 從其他應用程式按 **Ctrl+Alt+Shift+K**，或從系統匣選「命令面板」。獨立面板可搜尋所有已解鎖分頁的項目。在一般模式下使用 ↑ ↓ 選取，Enter 開啟，Esc 關閉。按 Ctrl+Enter 複製帳號、Alt+Enter 複製密碼、Ctrl+Shift+Enter 複製驗證碼。主視窗隱藏時，複製不會叫出主視窗。鎖定時不列出保險庫內容。編輯時保留草稿並限制動作。等候瀏覽器或 Windows Hello 確認時請先完成操作。
-- 視窗內按 Ctrl+K 或點標題列的搜尋區，會開啟同一個獨立命令面板。按 Esc 可回到原來的畫面。輸入「全域快捷鍵」或「Global shortcuts」即可自訂，未登入也能使用。亦可在設定頁選擇組合，每一列按「套用」儲存。顯示視窗、鎖定全部與複製新密碼的全域鍵預設停用。程式須保持執行，組合已被其他程式占用時會保留原設定。
+- 從其他應用程式按 **Ctrl+Alt+Shift+K**，或從系統匣選「命令面板」。命令面板可搜尋所有已解鎖分頁的項目。在一般模式下使用 ↑ ↓ 選取，Enter 開啟，Esc 關閉。按 Ctrl+Enter 複製帳號、Alt+Enter 複製密碼、Ctrl+Shift+Enter 複製驗證碼。主視窗隱藏時，複製不會叫出主視窗。鎖定時不列出保險庫內容。編輯時保留草稿並限制動作。等候瀏覽器或 Windows Hello 確認時請先完成操作。
+- 視窗內按 Ctrl+K 或點標題列的搜尋區，會開啟同一個命令面板。按 Esc 可回到原來的畫面。輸入「全域快捷鍵」或「Global shortcuts」即可自訂，未登入也能使用。亦可在設定頁選擇組合，每一列按「套用」儲存。顯示視窗、鎖定全部與複製新密碼的全域鍵預設停用。程式須保持執行，組合已被其他程式占用時會保留原設定。
 - **面板解鎖**　目前保險庫鎖定時，可直接在命令面板輸入主密碼，或使用已啟用的 Windows Hello。驗證成功後留在面板繼續搜尋。按 Esc 取消。需要切換帳戶、設定金鑰檔或其他登入方式時，可從面板進入完整選項。
 - **項目操作**　選中項目後按 Tab 或 →，用 ↑ ↓ 和 Enter 執行操作。可複製欄位、開啟 HTTPS 網站、放大顯示密碼，或進入編輯、建立副本、最愛和移至垃圾桶等操作。← 或 Esc 返回原查詢。唯讀庫不顯示寫入選項，移至垃圾桶仍須確認。選中篩選建議時，Tab 仍為補全。
 - **系統匣**　Ctrl+H 隱藏視窗。左鍵點圖示可直接解鎖，或在小面板搜尋目前保險庫、切換最愛／動態驗證碼／最近修改、產生密碼及新增登入。按底部視窗圖示可叫回主視窗，右鍵仍可顯示原生選單。設定可選「關閉視窗時隱藏到系統匣」，預設關閉。隱藏後仍會自動鎖定。要立即鎖定請按 Ctrl+L。
 - **從系統匣填入**　在已授權的 HTTPS 網站先點登入欄位，保持帳號選單展開，於 30 秒內點系統匣圖示。核對網站後選取帳號。填入不會自動送出表單。
 - **儲存與更新**　瀏覽器送來登入資料時，系統匣會顯示網站、帳號與目的保險庫。確認網站接受新密碼後再儲存。若有多筆匹配，逐筆選擇更新目標。「暫時不要」或 Esc 會捨棄這次請求。唯讀保險庫不接受寫入。
 - **SSH Agent**　點系統匣的 SSH Agent 列可進入開發者設定。主視窗隱藏或小面板開啟時可在面板檢視 SSH／Git 簽署請求，展開詳細資料核對呼叫程式與指紋。每次核准均需 Windows Hello，取消或逾時不簽署。
-- 將 cw.exe 和 Cwarden.exe 保留在同一目錄。用 `./cw.exe open` 啟動，或用 `./cw.exe open "D:\Vaults\Example.kdbx"` 在桌面開啟本機檔案。解鎖仍在視窗內完成。其他指令連線到同一路徑的執行個體。
+- 將 cw.exe 和 Bloodwarden.exe 保留在同一目錄。用 `./cw.exe open` 啟動，或用 `./cw.exe open "D:\Vaults\Example.kdbx"` 在桌面開啟本機檔案。解鎖仍在視窗內完成。其他指令連線到同一路徑的執行個體。
 
 | 指令 | 操作 |
 | --- | --- |
@@ -41,7 +45,7 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 | `cw help`、`cw version` | 指令說明和版本 |
 | `cw run --profile NAME` | 請目前已解鎖的保險庫開啟核准視窗。命令成功只表示送出請求，啟動結果顯示在桌面。 |
 
-在「設定 → 開發者」啟用「允許 cw list、get 和 code」後，每次讀取都要在獨立核准視窗核對呼叫程式並完成 Windows Hello。展開「詳細資料」可查看完整路徑與請求。按 Esc 或關閉視窗會拒絕請求。結果會以明文傳給呼叫端，可能留在終端機或日誌。不要把密碼放入查詢。重新導向時，單一欄位的輸出不附加換行。
+在「設定 → 開發者」啟用「允許 cw list、get 和 code」後，每次讀取都要在核准畫面核對呼叫程式並完成 Windows Hello。展開「詳細資料」可查看完整路徑與請求。按 Esc 或關閉視窗會拒絕請求。結果會以明文傳給呼叫端，可能留在終端機或日誌。不要把密碼放入查詢。重新導向時，單一欄位的輸出不附加換行。
 
 ## Secrets 與開發者
 
@@ -59,7 +63,7 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 
 啟動設定透過 Windows DPAPI 儲存在目前使用者的本機資料夾，金鑰只以項目 ID 和欄位參照綁定。啟動前重新讀取線上保險庫或檢查本機 KeePass 檔案。離線 Bitwarden 副本不能啟動工具。程式會收到環境變數，子程序、外掛、專案程式碼及同一使用者的其他程序都有可能取得值。只使用可信的工具和專案。撤銷授權或鎖定無法收回已交給程式的金鑰。
 
-在「開發者」啟用 SSH 代理後，可複製 SSH 設定或在目前 PowerShell 工作階段設定 `$env:SSH_AUTH_SOCK = '\\.\pipe\Cwarden.SSH'`，用 `ssh-add -l` 檢查。限目前解鎖保險庫內可解析的未加密 OpenSSH 格式 Ed25519 或 RSA 私鑰。支援 SSH 公開金鑰登入和 Git SSHSIG，RSA 使用 SHA-512。每次簽署都需要 Windows Hello。請求無法證明遠端主機身分，請只批准自己發起的操作。
+在「開發者」啟用 SSH 代理後，可複製 SSH 設定或在目前 PowerShell 工作階段設定 `$env:SSH_AUTH_SOCK = '\\.\pipe\Bloodwarden.SSH'`，用 `ssh-add -l` 檢查。限目前解鎖保險庫內可解析的未加密 OpenSSH 格式 Ed25519 或 RSA 私鑰。支援 SSH 公開金鑰登入和 Git SSHSIG，RSA 使用 SHA-512。每次簽署都需要 Windows Hello。請求無法證明遠端主機身分，請只批准自己發起的操作。
 
 ## 從前景視窗自動填入
 
@@ -71,7 +75,7 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 
 ## 帳戶與視窗
 
-- 將指標移到側欄與列表之間，分隔線出現後即可拖曳調整寬度。分隔線取得焦點後也能用方向鍵調整。Cwarden 在 Windows 使用者設定中記住寬度，較小的視窗會暫時縮窄側欄。
+- 將指標移到側欄與列表之間，分隔線出現後即可拖曳調整寬度。分隔線取得焦點後也能用方向鍵調整。Bloodwarden 在 Windows 使用者設定中記住寬度，較小的視窗會暫時縮窄側欄。
 - 點資料夾箭頭展開或收合子層。右鍵可在分類內搜尋、建立項目，或在資料夾內新增子資料夾、複製路徑。只有空的末層資料夾可刪除。Bitwarden 以斜線分隔路徑，為避免子層被留在舊路徑，只允許重新命名末層資料夾。
 - 工具列的加號可選項目類型。Ctrl+N 建立登入資料，Ctrl+Shift+N 建立安全筆記。解鎖後按 Ctrl+, 或點齒輪開啟獨立設定視窗。按 Esc 或 Ctrl+W 關閉設定，Ctrl+L 鎖定全部保險庫。
 - 設定視窗左側可切換一般、帳戶、安全性、快捷鍵、伺服器、瀏覽器、開發者、授權條款和關於。拖曳分隔線可調整導覽寬度，程式會記住寬度和上次選擇的頁面。閒置鎖定、剪貼簿清除時間和 Windows Hello 都在「安全性」。
@@ -85,9 +89,9 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 
 ## 使用本機 KeePass
 
-1. 解壓縮整個發行包，執行 Cwarden.exe。選「KeePass」，開啟現有 .kdbx 或建立 KDBX 4.1。也可以把 .kdbx 拖到檔案總管中的 Cwarden.exe 上。這個模式不需要 Kiri、網路或 Bitwarden 帳號。
+1. 解壓縮整個發行包，執行 Bloodwarden.exe。選「KeePass」，開啟現有 .kdbx 或建立 KDBX 4.1。也可以把 .kdbx 拖到檔案總管中的 Bloodwarden.exe 上。這個模式不需要 Kiri、網路或 Bitwarden 帳號。
 2. 輸入主密碼。若原檔使用金鑰檔，請同時選擇該檔案。現有檔案也支援只使用金鑰檔。新建檔案採用 Argon2id（64 MiB、3 次迭代、4 路平行，參考 [RFC 9106 第 4 節](https://www.rfc-editor.org/rfc/rfc9106.html#section-4)），編輯既有檔案會保留原來的 KDF 設定。建立新檔案必須設定主密碼，若另外選了金鑰檔，兩者都要保留。
-3. 現有檔案預設唯讀。KDBX 3 僅供查閱，4.0 和 4.1 可選「允許編輯」。支援群組路徑、登入資料、筆記、最愛、密碼歷程和垃圾桶。驗證碼可讀取 otp 欄或原生 TimeOtp-Secret-Base32。原生 TimeOtp 需在 KeePass 端編輯。新筆記用 Cwarden.Type 欄位標記，最愛用 Favorite 標籤。
+3. 現有檔案預設唯讀。KDBX 3 僅供查閱，4.0 和 4.1 可選「允許編輯」。支援群組路徑、登入資料、筆記、最愛、密碼歷程和垃圾桶。驗證碼可讀取 otp 欄或原生 TimeOtp-Secret-Base32。原生 TimeOtp 需在 KeePass 端編輯。新筆記用 Bloodwarden.Type 欄位標記，最愛用 Favorite 標籤。
 4. [keepass 0.18.9](https://docs.rs/keepass/0.18.9/keepass/) 的寫入功能仍屬實驗性。儲存會升級到 4.1。程式先加密到同目錄暫存檔，重新開啟比對讀取到的資料，並將原檔另存為帶隨機識別碼的 .bak.kdbx，再取代原檔。備份不會自動刪除。請另保留原始副本，未知外掛資料不保證完整保留。
 5. 未支援舊版 .kdb 或硬體挑戰回應。
 
@@ -106,23 +110,23 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 - 登入後點右下角齒輪，可啟用 Windows Hello。第一次啟用和每次解鎖都需要 Windows 驗證。這項功能只在目前程式執行期間生效。鎖定時用 Windows CryptProtectMemory 在同一程序內保護解鎖資料。重新啟動、關閉分頁或權杖到期後，需要重新登入。KeePass 會重新讀取原檔及所需的金鑰檔。Bitwarden 離線副本仍須主密碼。
 - 在齒輪頁啟用 Chrome 與 Edge 連線，將目前執行檔註冊為此使用者的 Native Messaging 主機。註冊資訊位於 HKCU 的 Chrome 和 Edge NativeMessagingHosts 及 %LOCALAPPDATA%\Cwarden\com.cwarden.bridge.json。可從同一按鈕停用。變更安裝路徑後需重新啟用。
 - 前往 `chrome://extensions` 或 `edge://extensions` 開啟開發人員模式，選「載入未封裝項目」，指定發行包內的 [extension](extension) 資料夾。支援系統安裝在 C 槽 Program Files 或 Program Files (x86) 的 Chrome 和 Edge。擴充套件 ID 為 `cfpfkfdmecmlkcefnlmkfcpjdafnlcki`。
-- 在 HTTPS 登入頁點 Cwarden 工具列圖示，可直接叫出欄位選單。尚未授權網站時，僅限當前文件及網址，不會啟用儲存提示。若保險庫已鎖定，請先解鎖再點一次。可選「桌面選擇」在桌面核對網站及帳號。支援頂層頁面單一可見密碼欄，依每筆登入的網站規則比對，略過封存、垃圾桶及已過期的 KeePass 項目。填入後網頁可讀取內容，請自行確認送出。未使用剪貼簿，也不會自動送出表單。
+- 在 HTTPS 登入頁點 Bloodwarden 工具列圖示，可直接叫出欄位選單。尚未授權網站時，僅限當前文件及網址，不會啟用儲存提示。若保險庫已鎖定，請先解鎖再點一次。可選「桌面選擇」在桌面核對網站及帳號。支援頂層頁面單一可見密碼欄，依每筆登入的網站規則比對，略過封存、垃圾桶及已過期的 KeePass 項目。填入後網頁可讀取內容，請自行確認送出。未使用剪貼簿，也不會自動送出表單。
 - 每個 URI 可獨立選擇規則。預設和「主機」都要求相同 HTTPS 主機與連接埠。「基礎網域」允許同一可註冊網域的子網域，連接埠仍須相同。「開頭符合」和「完全符合」比對正規化後的網址。「正規表示式」使用 Rust 語法，預設忽略大小寫，不支援前後查找和反向引用。請限制網域範圍。「永不」只排除此列。
 - 請同時更新桌面程式和擴充套件。為比對路徑，擴充套件透過本機 Native Messaging 傳送頂層頁面完整網址，包含查詢參數和片段。只有來源資訊的舊版擴充套件不能匹配前綴、完整網址或正規表示式。
 
 ### 欄位內填入與密碼提示
 
-1. 先在桌面啟用瀏覽器連線，並載入本版擴充套件。從 Cwarden 擴充功能選項開啟「欄位自動填入」，每行填一個完整主機名稱（例如 login.example.com），按「允許網站」確認。各瀏覽器設定檔需各自授權一次。也可在 HTTPS 網頁按右鍵，選「在此網站啟用欄位填入與儲存提示」。瀏覽器啟動或擴充套件更新時會從已核准的 HTTPS 主機重建欄位腳本，略過萬用字元。只應在信任的網站啟用。這會持續套用至該主機的 HTTPS 頁面，直到選擇「在此網站停用欄位填入與儲存提示」或撤銷權限。沒有啟用的網站仍可用工具列手動填入。
+1. 先在桌面啟用瀏覽器連線，並載入本版擴充套件。從 Bloodwarden 擴充功能選項開啟「欄位自動填入」，每行填一個完整主機名稱（例如 login.example.com），按「允許網站」確認。各瀏覽器設定檔需各自授權一次。也可在 HTTPS 網頁按右鍵，選「在此網站啟用欄位填入與儲存提示」。瀏覽器啟動或擴充套件更新時會從已核准的 HTTPS 主機重建欄位腳本，略過萬用字元。只應在信任的網站啟用。這會持續套用至該主機的 HTTPS 頁面，直到選擇「在此網站停用欄位填入與儲存提示」或撤銷權限。沒有啟用的網站仍可用工具列手動填入。
 2. 保持桌面解鎖，點選表單中的帳號或目前密碼欄，或按 Alt+↓ 開啟下拉清單。核對網站後點帳號，或用 ↑ ↓ 選取、Enter 填入、Esc 收起。清單只顯示名稱和帳號，選取後才取回密碼。選取憑證只能使用一次，有效期 30 秒，限原網站、文件和保險庫。切換或鎖定保險庫會取消選取。需要在桌面確認時可選「桌面選擇」。填入後不會自動送出表單。
-3. 啟用後，在該網站手動輸入密碼並送出符合條件的表單，擴充套件會將帳號及密碼透過本機 Native Messaging 交給 Cwarden 判斷是否提示。擴充套件不寫入磁碟、不會傳送到第三方。桌面確認前不寫入保險庫。視窗顯示的是提交嘗試，請先確認網站接受了操作。點「這次不要」、Esc、鎖定或等候 90 秒即可捨棄。
+3. 啟用後，在該網站手動輸入密碼並送出符合條件的表單，擴充套件會將帳號及密碼透過本機 Native Messaging 交給 Bloodwarden 判斷是否提示。擴充套件不寫入磁碟、不會傳送到第三方。桌面確認前不寫入保險庫。視窗顯示的是提交嘗試，請先確認網站接受了操作。點「這次不要」、Esc、鎖定或等候 90 秒即可捨棄。
 4. 依目前保險庫的網站規則和帳號比對。相同密碼不提示。已有帳號時可選擇要更新的項目，不會自動覆蓋。註冊兩次輸入的新密碼必須一致。變更密碼表單若沒有帳號，需標明 current-password 和 new-password，再從現有帳號手動選取。唯讀、鎖定、編輯中及正在處理其他請求的保險庫不接受儲存要求。
 5. 支援頂層頁面的標準 HTML 表單和部分自訂登入按鈕。跨來源送出、iframe、無表單容器、分步登入及不明確的密碼欄位可能無法辨識。網站存取採用 [Chrome 選用權限](https://developer.chrome.com/docs/extensions/reference/api/permissions) 與[動態內容指令碼](https://developer.chrome.com/docs/extensions/reference/api/scripting)。
 
 ### 通行金鑰（Passkey）
 
 1. 從舊版升級時，請先關閉舊版程式，在新版齒輪頁啟用瀏覽器連線，重新載入新版 extension 資料夾。新版需要右鍵選單權限。Passkey 可單次啟用，不需要開啟欄位存取權。
-2. 開啟目標保險庫，在 HTTPS 網站的頂層頁面按右鍵，選「本頁使用 Cwarden 通行金鑰」，60 秒內點網站的建立或登入按鈕。每次選單操作只接收一次符合條件的請求。切換頁面後請重新啟用。
-3. 在 Cwarden 核對完整來源、憑證網域和帳號。登入時可選取符合網站要求的金鑰，每次建立或簽署都需要 Windows Hello。這項驗證獨立於保險庫的 Hello 快速解鎖。網站只收到公開註冊資料或簽署結果，私鑰留在保險庫內。
+2. 開啟目標保險庫，在 HTTPS 網站的頂層頁面按右鍵，選「本頁使用 Bloodwarden 通行金鑰」，60 秒內點網站的建立或登入按鈕。每次選單操作只接收一次符合條件的請求。切換頁面後請重新啟用。
+3. 在 Bloodwarden 核對完整來源、憑證網域和帳號。登入時可選取符合網站要求的金鑰，每次建立或簽署都需要 Windows Hello。這項驗證獨立於保險庫的 Hello 快速解鎖。網站只收到公開註冊資料或簽署結果，私鑰留在保險庫內。
 4. 新金鑰先存成一筆登入項目，再回覆網站。請確認網站確實登記成功，若網站拒絕或逾時，可能留下未登記的項目。側欄「通行金鑰」或 `has:passkey` 可找出項目。移除前請先確認有其他登入方式並到網站撤銷登記。KDBX 歷程和備份可能仍含舊金鑰。
 
 支援 [WebAuthn](https://www.w3.org/TR/webauthn-3/) 的 ES256 / P-256 與 none 證明格式、Bitwarden V1 和 V2 的 fido2Credentials，以及 KeePassXC 的 KPEX 欄位。每筆 KeePass 項目限一把。僅處理明確啟用後的標準網頁 API 呼叫。條件式登入、跨來源框架、PRF、企業證明和預先保存 API 參照的網站可能改用瀏覽器原生流程。未提供 Windows 系統層 Passkey 供應者或用 Passkey 解鎖 Bitwarden 帳戶的功能。
@@ -152,7 +156,7 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 ### Kiri 快速開始
 
 1. 在 Windows 開啟 Kiri。用 PowerShell 進入專案目錄，執行 `./dev.ps1 Status` 檢查既有的 `triwarden-dev` 容器。
-2. 開啟 `dist/0.10.0/Cwarden.exe` 或執行 `./dev.ps1 Run`。登入頁預設選取 Kiri 的 `http://127.0.0.1:18880`。請勿在開發環境輸入正式帳號。
+2. 開啟 `target/release/Bloodwarden.exe` 或執行 `./dev.ps1 Run`。登入頁預設選取 Kiri 的 `http://127.0.0.1:18880`。請勿在開發環境輸入正式帳號。
 3. 使用 Triwarden DevServer 的公開測試資料。電子郵件為 `usagi@chiikawarden.test` 或 `hachiware@chiikawarden.test`，預設測試密碼為 `chiikawa-dev-password`。若環境已修改密碼，請使用該環境的設定。
 4. 登入後按 Ctrl+F 搜尋 `ghb`。選擇 GitHub 可複製密碼或動態驗證碼。按 Ctrl+N 可建立項目，Ctrl+S 可儲存，Esc 可取消。Ctrl+R 重新同步，Ctrl+L 鎖定。
 
@@ -179,29 +183,36 @@ Cwarden 是 Windows x64 原生密碼管理器。介面使用 Rust、CPUI 及 [Wi
 - 使用 bitwarden-crypto 處理金鑰與欄位加解密。登入權杖只留在記憶體。裝置 ID 及選擇性離線副本放在 `%LOCALAPPDATA%\Cwarden`。副本包含 KDF 參數、受主密碼保護的使用者金鑰及加密後的個人資料。
 - 預設閒置 5 分鐘或收到 Windows 睡眠通知時鎖定。可在設定調整閒置時間、睡眠鎖定和剪貼簿倒數。複製按鈕設定 Windows 剪貼簿排除標記，預設 30 秒後或鎖定時嘗試清除同一次複製的內容。第三方剪貼簿管理器仍可能留存副本。
 - 支援既有 V1 與 V2 帳戶金鑰、V2 帳戶簽章驗證和版本化項目。未實作帳戶金鑰升級。共用項目只供線上查閱。要求再次驗證的項目、讀取權限不足的項目及無法解密的內容會略過並顯示數量。未知項目類型不提供編輯。
-- 尚未實作 SSO 和伺服器即時推播。已在隔離的 Edge 設定檔用本機模擬網站、臨時 KeePass 保險庫、Native Messaging 及實機 Windows Hello 驗證 Passkey 建立與登入。未測正式第三方網站、Bitwarden 雲端及兩步驟登入。執行檔未簽章。
+- 尚未實作 SSO 和伺服器即時推播。舊版曾在隔離的 Edge 設定檔用本機模擬網站、臨時 KeePass 保險庫、Native Messaging 及實機 Windows Hello 驗證 Passkey 建立與登入。新版介面仍需實機驗證。執行檔未簽章。
 
 ## 建置與驗證
 
-需要 Rust 1.93.0 MSVC、Visual Studio C++ Build Tools 與 Windows SDK。使用 rustup 時會讀取 rust-toolchain.toml。
+需要 PowerShell 7、Rust 1.93.0 MSVC、Visual Studio C++ Build Tools、Windows SDK、Clang 和 Git。若 PATH 中找不到 [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)，建置腳本會下載官方 Windows 編譯器，核對 SHA-256 後存放於 `target/tools`。也可設定 `$env:BLOOD_EXE` 為已安裝的 0.0.26 版 `blood.exe` 完整路徑。擴充套件測試使用 Node.js 24。
+
+執行 `./scripts/build.ps1`，先以 Cargo 建置 Rust 靜態函式庫與 CLI，再由 Blood 連結桌面程式。首次建置會下載 `desktop/package.lock` 指定的套件。輸出為 `target/release/Bloodwarden.exe` 和 `target/release/cw.exe`。加上 `-Test` 會在連結前檢查 Blood 程式並執行原生測試。
 
 ```powershell
-cargo build --release --locked
 cargo fmt --check
 cargo clippy --release --all-targets --locked -- -D warnings
-cargo test --release --locked
+cargo test --release --locked -- --test-threads=1
 node --test tests/worker.test.cjs
-./dev.ps1 Test
+./scripts/build.ps1 -Test
 ```
 
-最後一項會連接本機 Kiri，使用 Triwarden 的種子帳號。可透過環境變數 `TRIWARDEN_DEV_PASSWORD` 覆蓋開發密碼。測試建立帶隨機識別碼的專用項目並清除它們。CPUI 測試在無視窗環境模擬操作。
+若要用合成資料預覽介面，執行 `./scripts/build.ps1 -UiFixture`，設定 `$env:BLOODWARDEN_UI_FIXTURE = 'zh-vault'` 後開啟 `./target/release/ui-fixture.exe`。正式建置不含此測試功能。
 
-要單獨驗證 CSV 與兩種檔案 Send，執行 `cargo test --release --locked kiri_extended -- --ignored --test-threads=1`。若本機 Kiri 的 SMTP 已指向測試用 Mailpit，且其 HTTP API 在 `127.0.0.1:18826`，可先設定 `$env:CWARDEN_MAILPIT_TEST=1`。測試會邀請隨機產生的測試地址、核對待接受狀態及收件人，然後移除這筆邀請和測試信。
+執行 `./scripts/build.ps1 -Screens -Test`，可用合成資料在一般與窄版視窗、淺色與深色主題下，測試相同的滑鼠和鍵盤操作。若操作失敗，程式會回報 [測試腳本](desktop/exercise.blood) 的步驟編號，並將診斷圖片存到 `.build/ui-tests/`。
 
-另可安裝 Playwright 與 Chromium，建立 .build 目錄，在 PowerShell 設定 `$env:CWARDEN_INTEROP_TEST=1` 後執行 `cargo test --release --locked webauthn_roundtrip` 和 `node tests/passkey-browser.cjs`，以合成公開註冊及簽署資料驗證瀏覽器回應。
+若要產生說明文件的圖片，執行 `./scripts/build.ps1 -Screens`，將 `$env:BLOODWARDEN_UI_FIXTURE` 設成 `zh-vault`、`zh-palette` 或 `zh-developer`，再執行 `./target/release/render-fixture.exe | Out-Host`。程式會以合成資料在目前目錄產生 `fixture.png`，不會擷取桌面。
+
+另可執行 `./dev.ps1 Test` 連接本機 Kiri，使用 Triwarden 的種子帳號。可透過環境變數 `TRIWARDEN_DEV_PASSWORD` 覆蓋開發密碼。測試建立帶隨機識別碼的專用項目並清除它們。
+
+要單獨驗證 CSV 與兩種檔案 Send，執行 `cargo test --release --locked kiri_extended -- --ignored --test-threads=1`。若本機 Kiri 的 SMTP 已指向測試用 Mailpit，且其 HTTP API 在 `127.0.0.1:18826`，可先設定 `$env:BLOODWARDEN_MAILPIT_TEST=1`。測試會邀請隨機產生的測試地址、核對待接受狀態及收件人，然後移除這筆邀請和測試信。
+
+另可安裝 Playwright 與 Chromium，建立 .build 目錄，在 PowerShell 設定 `$env:BLOODWARDEN_INTEROP_TEST=1` 後執行 `cargo test --release --locked webauthn_roundtrip` 和 `node tests/passkey-browser.cjs`，以合成公開註冊及簽署資料驗證瀏覽器回應。
 
 要實測原生填入，請在 PowerShell 7.4 以上執行 `./tests/build-autotype.ps1`，再執行 `./tests/autotype-windows.ps1`。請先確定全域填入鍵沒有被其他執行個體占用。依視窗提示選 Example，關閉表單即清除測試保險庫。
 
-安裝 Playwright 與 Edge 後可執行 `node tests/fields-browser.cjs` 檢查欄位流程。此測試使用合成資料與模擬的桌面回覆。若要額外實測 Passkey，請將已啟用瀏覽器連線的 Cwarden 切到可寫入的**測試保險庫**，再執行 `node tests/edge-live.cjs`。此測試會新增一筆隨機測試 Passkey，需在桌面確認兩次並完成 Windows Hello。Edge 使用獨立設定檔及預授權的模擬網站，請勿使用正式資料。
+安裝 Playwright 與 Edge 後可執行 `node tests/fields-browser.cjs` 檢查欄位流程。此測試使用合成資料與模擬的桌面回覆。若要額外實測 Passkey，請將已啟用瀏覽器連線的 Bloodwarden 切到可寫入的**測試保險庫**，再執行 `node tests/edge-live.cjs`。此測試會新增一筆隨機測試 Passkey，需在桌面確認兩次並完成 Windows Hello。Edge 使用獨立設定檔及預授權的模擬網站，請勿使用正式資料。
 
 專案採 GPL-3.0，來源與授權資訊見 LICENSE 和 NOTICE。

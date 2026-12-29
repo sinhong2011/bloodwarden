@@ -1,0 +1,438 @@
+namespace bloodwarden
+
+test "masked editing counts Unicode scalars regardless of their UTF-8 length" {
+    let f = line("•••")
+    let change = ui.FieldChange {
+        operation:.Paste, text:"密碼🗝", selection:.{anchor:3,caret:6}
+    }
+    assert masked_edit(mut f,change) == .Some((1u64 << 32) | 2u64)
+    assert f.value == "•••••"
+    assert f.selection.caret == 12
+    let backspace = ui.FieldChange { operation:.Backspace, selection:f.selection }
+    assert masked_edit(mut f,backspace) == .Some((3u64 << 32) | 4u64)
+    assert f.value == "••••"
+    assert f.selection.caret == 9
+    let clear = ui.FieldChange { operation:.ForwardDelete, selection:.{anchor:12,caret:0} }
+    assert masked_edit(mut f,clear) == .Some(4u64)
+    assert f.value == ""
+    let undo = ui.FieldChange { operation:.Undo, selection:f.selection }
+    assert masked_edit(mut f,undo) is .None
+    assert f.value.is_empty()
+}
+
+test "notes preserve line breaks, selection, Unicode, and the suffix after a paste" {
+    let path = ui.key("notes")
+    let editor = Editor { id:1, path, secret:false, notes:true, lines:[line("A🍇B"),line("C")] }
+    editor.lines[0].select(1,5)
+    let at = insert_rows(mut editor,0,"one\r\n\r\n二")
+    assert at == path.child("2")
+    assert editor.value() == "Aone\n\n二B\nC"
+    assert editor.lines[2].selection.caret == 3
+    assert join_rows(mut editor,2) == path.child("1")
+    assert editor.value() == "Aone\n二B\nC"
+}
+
+fn pressed(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Click(id) { s.focus = id }
+    if msg is .Slide(id,value) {
+        s.focus = id
+        s.items[0].value = std.f32.round(value).to_u64()
+    }
+    if msg is .MoveLine(_,from,to) { s.request = move_line(mut s.editors[0],from,to) }
+    if msg is .Join(_,row) { s.request = join_rows(mut s.editors[0],row) }
+    if msg is .Break(_,row) { s.request = insert_rows(mut s.editors[0],row,"\n") }
+    move cmds
+}
+
+fn render_test(mut scene: ui.Scene<Msg>, s: State) {
+    let sh = ui.FakeShell {}
+    scene.invalidate()
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+}
+
+fn keypress(mut scene: ui.Scene<Msg>, mut s: State, key: ui.KeyIn) {
+    scene.input_with(mut s,.Key { key },draw,pressed)
+    render_test(mut scene,s)
+}
+
+fn press(mut scene: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    scene.input_with(mut s,.Down { x,y },draw,pressed)
+    scene.input_with(mut s,.Up { x,y },draw,pressed)
+}
+
+test "notes navigate by grapheme, merge from the end and accept clicks below the text" {
+    let path = root().child("body").child("9")
+    let s = State {}
+    s.items.push(Widget {index:0,id:9,kind:NOTES,key:"9",path,end:1,w:300,h:110})
+    s.editors.push(Editor { id:9, path, secret:false, notes:true, lines:[line("a👩‍💻"),line("🌱bc")] })
+    let f = s.editors[0].lines[0].value.len
+    s.editors[0].lines[0].select(f,f)
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    scene.input_with(mut s,.Focus { id:path.child("0") },draw,pressed)
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    scene.input_with(mut s,.Key {key:.Down},draw,pressed)
+    assert s.request == path.child("1")
+    assert s.editors[0].lines[1].selection.caret == 5
+    scene.input_with(mut s,.Key {key:.Delete},draw,pressed)
+    assert s.editors[0].lines.len() == 1
+    assert s.editors[0].lines[0].selection.caret == f
+    scene.invalidate()
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    press(mut scene,mut s,24.0,85.0)
+    assert s.request == path.child("0")
+    assert s.editors[0].lines[0].selection.caret == s.editors[0].lines[0].value.len
+}
+
+test "Blood scene resolves panel paths, pointer actions, and modal isolation" {
+    let path = root().child("body").child("1")
+    let s = State {}
+    s.items.push(Widget {index:0,id:1,kind:COLUMN,key:"1",path,end:3,w:FILL,h:FILL,gap:10.0})
+    s.items.push(Widget {index:1,id:2,kind:BUTTON,key:"2",path:path.child("2"),end:2,w:150,h:40,text:"Unlock"})
+    s.items.push(Widget {index:2,id:3,kind:BRAND,key:"3",path:path.child("3"),end:3,w:42,h:42})
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    assert scene.rect_of(path.child("2")) is .Some(r) && r.w == 150.0 && r.h == 40.0
+    press(mut scene,mut s,25.0,18.0)
+    assert s.focus == 2
+    let modal = root().child("layer4").child("position").child("4")
+    s.layers.push(3)
+    s.items.push(Widget {index:3,id:4,kind:OVERLAY,key:"4",path:modal,end:5,w:200,h:80,x:100.0,y:150.0,backdrop:1})
+    s.items.push(Widget {index:4,id:5,kind:BUTTON,key:"5",path:modal.child("5"),end:5,w:FILL,h:40,text:"Continue"})
+    scene.invalidate()
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    assert scene.rect_of(modal) is .Some(r) && r.x == 100.0 && r.y == 150.0
+    press(mut scene,mut s,120.0,164.0)
+    assert s.focus == 5
+    press(mut scene,mut s,25.0,18.0)
+    assert s.focus == 4
+}
+
+test "turning off reveal discards the editable value and undo cannot restore it" {
+    let path = ui.key("field")
+    let f = line("a👩‍💻c")
+    let change = ui.FieldChange { operation:.Type, text:"b", selection:.{anchor:1, caret:f.value.len - 1} }
+    assert revealed_edit(mut f,change)
+    assert f.value == "abc"
+    assert !revealed_edit(mut f,ui.FieldChange {operation:.Undo, selection:f.selection})
+    assert f.value == "abc"
+    let old: Vec<Editor> = [Editor {id:1,path,secret:false,revealed:true,notes:false,lines:[move f]}]
+    let masked = Widget {index:0,id:1,kind:INPUT,path,key:"field",end:1,flags:PASSWORD,text:"•••"}
+    let editor = reconcile(mut old,masked)
+    clear_editors(mut old)
+    assert old[0].lines[0].value.is_empty()
+    assert editor.secret && !editor.revealed
+    let undo = ui.FieldChange { operation:.Undo, selection:editor.lines[0].selection }
+    assert masked_edit(mut editor.lines[0],undo) is .None
+    assert editor.lines[0].value == "•••"
+}
+
+fn edit_probe(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if move msg is .Edit(id,row,change) {
+        s.focus = id
+        let .Some(i) = s.editors.find_index(|e| e.id == id) else { return move cmds }
+        if s.editors[i].secret { let _ = masked_edit(mut s.editors[i].lines[row],change) }
+        else if s.editors[i].revealed { let _ = revealed_edit(mut s.editors[i].lines[row],change) }
+        else { let _ = s.editors[i].lines[row].apply_change(change) }
+    }
+    move cmds
+}
+
+test "a focused native field dispatches typing and persists its selection across refreshes" {
+    let path = root().child("body").child("8")
+    let s = State {}
+    let n = Widget {index:0,id:8,kind:INPUT,key:"8",path,end:1,w:250,h:32,flags:PASSWORD}
+    s.editors.push(Editor {id:8,path,secret:true,notes:false,lines:[line("")]})
+    s.items.push(move n)
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    let field = control(s.items[0])
+    scene.input_with(mut s,.Focus {id:field},draw,edit_probe)
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    assert scene.focused() == field
+    scene.input_with(mut s,.Commit {text:"密碼"},draw,edit_probe)
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    assert s.focus == 8
+    assert s.editors[0].lines[0].value == "••"
+    s.items[0].text = "••"
+    let fresh = reconcile(mut s.editors,s.items[0])
+    assert fresh.lines[0].selection.caret == 6
+}
+
+test "centered overflow menus have independent scroll geometry and remain reachable" {
+    let panel = root().child("layer7").child("position").child("7")
+    let s = State {}
+    s.layers.push(0)
+    s.items.push(Widget {index:0,id:7,kind:OVERLAY,key:"7",path:panel,end:21,w:260,h:200,
+        x:-1.0,y:-1.0,backdrop:1,scrollable:true})
+    for i in 1u64..21u64 {
+        let key = "row${i}"
+        let path = panel.child(key)
+        s.items.push(Widget {index:i,id:i+10,kind:BUTTON,key:move key,path,end:i+1,w:FILL,h:34,text:"Item ${i}"})
+    }
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    assert scene.rect_of(panel) is .Some(r) && r.x == 190.0 && r.y == 140.0
+    assert scene.scroll_range_of(panel) is .Some(range) && range.most == 480.0
+    scene.input_with(mut s,.Wheel { x:210.0,y:160.0,dy:150.0 },draw,pressed)
+    let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
+    assert scene.scroll_of(panel) == 150.0
+}
+
+test "IME candidate input is separate from shortcut submission" {
+    let ev = ui.engine.HostEvent { kind:ui.engine.EV_PREEDIT,mods:3u32,a:0,b:3,t_ns:0u64 }
+    assert composition(false,ev)
+    ev.kind = ui.engine.EV_KEY
+    ev.a = ui.engine.HOST_KEY_ENTER
+    assert composition(true,ev)
+    ev.kind = ui.engine.EV_COMMIT
+    assert !composition(true,ev)
+    ev.kind = ui.engine.EV_BLUR
+    assert !composition(true,ev)
+    ev.kind = ui.engine.EV_PREEDIT
+    ev.mods = 0u32
+    assert !composition(true,ev)
+}
+
+test "generator slider keyboard steps change a single integer across each range" {
+    let path = root().child("body").child("2")
+    for steps in [12u64,17u64,120u64] {
+        let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+        let s = State {}
+        s.items.push(Widget {index:0,id:2,kind:SLIDER,key:"2",path,end:1,w:216,label:"Length",steps})
+        render_test(mut scene,s)
+        keypress(mut scene,mut s,.Tab)
+        assert scene.focused() == control(s.items[0])
+        for i in 1..steps + 1 {
+            keypress(mut scene,mut s,.Right)
+            // Match the host conversion from the normalized wire value.
+            assert (s.items[0].value * steps + 500) / 1000 == i
+            s.items[0].value = i * 1000 / steps
+        }
+        keypress(mut scene,mut s,.Right)
+        assert s.items[0].value == 1000
+        keypress(mut scene,mut s,.Left)
+        assert (s.items[0].value * steps + 500) / 1000 == steps - 1
+        keypress(mut scene,mut s,.Home)
+        assert s.items[0].value == 0
+        keypress(mut scene,mut s,.End)
+        assert s.items[0].value == 1000
+    }
+}
+
+test "a dragged slider clamps outside the rail and ignores input when disabled" {
+    let path = root().child("body").child("6")
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    let s = State {}
+    s.items.push(Widget {index:0,id:6,kind:SLIDER,key:"6",path,end:1,w:216,label:"Digits",steps:12})
+    render_test(mut scene,s)
+    scene.input_with(mut s,.Down { x:108.0,y:12.0 },draw,pressed)
+    assert s.focus == 6 && s.items[0].value == 500
+    render_test(mut scene,s)
+    scene.input_with(mut s,.Move { x:265.0,y:20.0 },draw,pressed)
+    assert s.items[0].value == 1000
+    render_test(mut scene,s)
+    scene.input_with(mut s,.Up { x:265.0,y:20.0 },draw,pressed)
+    s.items[0].flags = DISABLED
+    s.focus = 0
+    render_test(mut scene,s)
+    press(mut scene,mut s,30.0,12.0)
+    keypress(mut scene,mut s,.Home)
+    assert s.focus == 0 && s.items[0].value == 1000
+}
+
+test "Tab, Shift+Tab and Enter traverse enabled buttons and toggles" {
+    let parent = root().child("body")
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    let s = State {}
+    for i in 0u64..5u64 {
+        let key = "${i}"
+        let path = parent.child(key)
+        let check = if i == 2 { 1u64 } else if i == 3 { 4u64 } else { 0u64 }
+        let text = if i == 2 { "" } else { "Setting" }
+        s.items.push(Widget {index:i,id:10+i,kind:BUTTON,key:move key,path,end:i+1,w:200,h:32,
+            flags:if i == 1 { DISABLED } else { 0 },text,check,label:"Toggle"})
+    }
+    render_test(mut scene,s)
+    for i in [0u64,2u64,3u64,4u64] {
+        keypress(mut scene,mut s,.Tab)
+        assert scene.focused() == control(s.items[i])
+        keypress(mut scene,mut s,.Enter)
+        assert s.focus == i+10
+    }
+    scene.input_with(mut s,.Key { key:.Tab, mods:.{shift:true} },draw,pressed)
+    assert scene.focused() == control(s.items[3])
+    keypress(mut scene,mut s,.Space)
+    assert s.focus == 13
+}
+
+test "the active modal traps Tab and ignores background clicks" {
+    let panel = root().child("layer8").child("position").child("8")
+    let body = root().child("body").child("1")
+    let s = State {}
+    s.layers.push(1)
+    s.items.push(Widget {index:0,id:1,kind:BUTTON,key:"1",path:body,end:1,w:250,h:45,text:"Hidden control"})
+    s.items.push(Widget {index:1,id:8,kind:OVERLAY,key:"8",path:panel,end:4,w:240,h:160,x:180.0,y:140.0,backdrop:2})
+    s.items.push(Widget {index:2,id:9,kind:BUTTON,key:"9",path:panel.child("9"),end:3,w:FILL,h:38,text:"Accept"})
+    s.items.push(Widget {index:3,id:10,kind:BUTTON,key:"10",path:panel.child("10"),end:4,w:FILL,h:38,text:"Cancel"})
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    render_test(mut scene,s)
+    press(mut scene,mut s,70.0,20.0)
+    assert s.focus == 0
+    for i in [2u64,3u64,2u64] {
+        keypress(mut scene,mut s,.Tab)
+        assert scene.focused() == control(s.items[i])
+        keypress(mut scene,mut s,.Enter)
+        assert s.focus == s.items[i].id
+    }
+}
+
+fn field_input(mut scene: ui.Scene<Msg>, mut s: State, event: ui.Input) {
+    scene.input_with(mut s,event,draw,edit_probe)
+    sync_caret(mut s,mut scene)
+    render_test(mut scene,s)
+}
+
+test "field pointer focus, Ctrl+A, IME, Shift+Left and undo update the selection" {
+    let path = root().child("body").child("6")
+    let s = State {}
+    s.items.push(Widget {index:0,id:6,kind:INPUT,key:"6",path,end:1,w:250,h:36,text:"existing"})
+    s.editors.push(Editor { id:6,path,secret:false,notes:false,lines:[line("existing")] })
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    render_test(mut scene,s)
+    field_input(mut scene,mut s,.Down {x:12.0,y:16.0})
+    field_input(mut scene,mut s,.Up {x:12.0,y:16.0})
+    assert scene.focused() == control(s.items[0])
+    field_input(mut scene,mut s,.Key {key:.Char { ch:'a' },mods:.{cmd:true}})
+    assert s.editors[0].lines[0].selected() == "existing"
+    field_input(mut scene,mut s,.Preedit {text:"新",cursor_start:0,cursor_end:3})
+    assert s.editors[0].value() == "existing"
+    field_input(mut scene,mut s,.Commit {text:"新👩‍💻",composed:true})
+    assert s.editors[0].value() == "新👩‍💻"
+    field_input(mut scene,mut s,.Key {key:.Left,mods:.{shift:true}})
+    assert s.editors[0].lines[0].selected() == "👩‍💻"
+    field_input(mut scene,mut s,.Key {key:.Backspace})
+    assert s.editors[0].value() == "新"
+    field_input(mut scene,mut s,.Key {key:.Char {ch:'z'},mods:.{cmd:true}})
+    assert s.editors[0].value() == "新👩‍💻"
+    field_input(mut scene,mut s,.Key {key:.Char {ch:'y'},mods:.{cmd:true}})
+    assert s.editors[0].value() == "新"
+}
+
+test "a revealed password preserves reversed selection while switching masks" {
+    let path = root().child("body").child("7")
+    let old: Vec<Editor> = [Editor { id:7,path,secret:true,notes:false,lines:[line("••••")] }]
+    old[0].lines[0].select(9,3)
+    let n = Widget {index:0,id:7,kind:INPUT,key:"7",path,end:1,w:240,h:36,flags:REVEALED,text:"e密🌱x"}
+    let shown = reconcile(mut old,n)
+    assert shown.lines[0].selected() == "密🌱"
+    assert shown.lines[0].selection.caret == 1
+    let visible: Vec<Editor> = [move shown]
+    n.flags = PASSWORD
+    n.text = "••••"
+    let hidden = reconcile(mut visible,n)
+    clear_editors(mut visible)
+    assert hidden.lines[0].selection.anchor == 9 && hidden.lines[0].selection.caret == 3
+    assert hidden.lines[0].selected() == "••"
+}
+
+test "password inputs reject stale revisions and partial UTF-8 ranges" {
+    let field = line("••")
+    let before = field.rev
+    let add = ui.FieldChange {operation:.Type,selection:.{anchor:6,caret:6},text:"🌱",basis:.Some(before)}
+    assert masked_edit(mut field,add) is .Some
+    assert masked_edit(mut field,add) is .None
+    assert field.value == "•••"
+    let invalid = ui.FieldChange {operation:.ForwardDelete,selection:.{anchor:1,caret:4}}
+    assert masked_edit(mut field,invalid) is .None
+    assert field.value == "•••"
+    let revealed = line("abcdef")
+    assert revealed_edit(mut revealed,add)
+    assert !revealed_edit(mut revealed,add)
+    assert revealed.value == "abcdef🌱"
+}
+
+test "Tab skips disabled fields and empty space below multiline text" {
+    let parent = root().child("body")
+    let s = State {}
+    let a = parent.child("7")
+    let b = parent.child("8")
+    let c = parent.child("9")
+    s.items.push(Widget {index:0,id:7,kind:INPUT,key:"7",path:a,end:1,w:240,h:36,flags:DISABLED})
+    s.items.push(Widget {index:1,id:8,kind:NOTES,key:"8",path:b,end:2,w:240,h:100,editor:1})
+    s.items.push(Widget {index:2,id:9,kind:BUTTON,key:"9",path:c,end:3,w:160,h:32,text:"Save"})
+    s.editors.push(Editor { id:7,path:a,secret:false,notes:false,lines:[line("Fixed")] })
+    s.editors[0].lines[0].read_only = true
+    s.editors.push(Editor { id:8,path:b,secret:false,notes:true,lines:[line("Note")] })
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    render_test(mut scene,s)
+    keypress(mut scene,mut s,.Tab)
+    assert scene.focused() == b.child("0")
+    keypress(mut scene,mut s,.Tab)
+    assert scene.focused() == c
+}
+
+test "notes preserve tabs and trailing lines through Enter and Backspace" {
+    let path = root().child("body").child("7")
+    let s = State {}
+    s.items.push(Widget {index:0,id:7,kind:NOTES,key:"7",path,end:1,w:250,h:100,text:"x\ty\n"})
+    let old: Vec<Editor> = []
+    s.editors.push(reconcile(mut old,s.items[0]))
+    assert s.editors[0].value() == "x\ty\n"
+    s.editors[0].lines[0].select(2,2)
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    render_test(mut scene,s)
+    scene.input_with(mut s,.Focus {id:path.child("0")},draw,pressed)
+    render_test(mut scene,s)
+    keypress(mut scene,mut s,.Enter)
+    assert s.request == path.child("1")
+    assert s.editors[0].value() == "x\t\ny\n"
+    let target = s.request
+    scene.input_with(mut s,.Focus {id:target},draw,pressed)
+    render_test(mut scene,s)
+    keypress(mut scene,mut s,.Backspace)
+    assert s.request == path.child("0")
+    assert s.editors[0].value() == "x\ty\n"
+}
+
+test "the final and first notes lines can be brought into view after navigation" {
+    let path = root().child("body").child("7")
+    let s = State {}
+    s.items.push(Widget {index:0,id:7,kind:NOTES,key:"7",path,end:1,w:250,h:77,text:"a\nb\nc\nd\ne\nf"})
+    let old: Vec<Editor> = []
+    s.editors.push(reconcile(mut old,s.items[0]))
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    render_test(mut scene,s)
+    assert !reveal_note_line(s,mut scene,path.child("1"))
+    assert reveal_note_line(s,mut scene,path.child("5"))
+    assert scene.scroll_of(path) == 69.0
+    assert reveal_note_line(s,mut scene,path.child("0"))
+    assert scene.scroll_of(path) == 0.0
+}
+
+test "a menu above a dialog prevents clicks reaching the dialog until dismissed" {
+    let panel = root().child("layer7").child("position").child("7")
+    let menu = root().child("layer9").child("position").child("9")
+    let s = State {}
+    s.layers.push(0)
+    s.layers.push(2)
+    s.items.push(Widget {index:0,id:7,kind:OVERLAY,key:"7",path:panel,end:2,w:320,h:220,x:100.0,y:100.0,backdrop:2})
+    s.items.push(Widget {index:1,id:8,kind:BUTTON,key:"8",path:panel.child("8"),end:2,w:FILL,h:40,text:"Save"})
+    s.items.push(Widget {index:2,id:9,kind:OVERLAY,key:"9",path:menu,end:4,w:130,h:70,x:170.0,y:165.0,backdrop:1})
+    s.items.push(Widget {index:3,id:10,kind:BUTTON,key:"10",path:menu.child("10"),end:4,w:FILL,h:34,text:"Folder"})
+    let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    render_test(mut scene,s)
+    press(mut scene,mut s,200.0,175.0)
+    assert s.focus == 10
+    press(mut scene,mut s,120.0,115.0)
+    assert s.focus == 9
+    s.items.truncate(2)
+    s.layers.truncate(1)
+    render_test(mut scene,s)
+    press(mut scene,mut s,120.0,115.0)
+    assert s.focus == 8
+}

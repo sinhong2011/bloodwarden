@@ -1,7 +1,6 @@
 use super::*;
+use crate::blood::{IconName as I, Place};
 use crate::lang::tr;
-use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use cpui::{IconName as I, Place};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
 };
@@ -16,10 +15,8 @@ impl Backdrop {
         let t = ui.theme();
         // The software renderer keeps per-pixel alpha. Always paint an opaque
         // base outside the lock screen, including on the first unlocked frame.
-        if let Ok(handle) = ui.window_handle()
-            && let RawWindowHandle::Win32(win) = handle.as_raw()
-        {
-            let state = (win.hwnd.get(), glass);
+        if let Some(handle) = ui.hwnd() {
+            let state = (handle.get(), glass);
             if self.applied != Some(state) {
                 let material = if glass {
                     DWMSBT_TRANSIENTWINDOW
@@ -54,7 +51,7 @@ impl Backdrop {
     }
 }
 
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn unlock_view(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
         let busy = self.pending.is_some();
@@ -75,7 +72,7 @@ impl Cwarden {
                     ui.text(&name)
                         .font_semibold()
                         .text_size(20)
-                        .text_align(cpui::Align::Center)
+                        .text_align(crate::blood::Align::Center)
                         .w_fill()
                         .truncate()
                         .tooltip(&name);
@@ -83,7 +80,7 @@ impl Cwarden {
                     ui.text(host)
                         .text_sm()
                         .muted()
-                        .text_align(cpui::Align::Center)
+                        .text_align(crate::blood::Align::Center)
                         .w_fill()
                         .truncate()
                         .tooltip(host);
@@ -101,7 +98,7 @@ impl Cwarden {
                     .border(1, t.foreground.alpha(0.14))
                     .children(|ui| {
                         ui.icon(I::LockKeyhole)
-                            .size(16)
+                            .square(16)
                             .text_color(t.muted_foreground);
                         submit = ui
                             .text_input(&mut self.password)
@@ -132,7 +129,7 @@ impl Cwarden {
                         .text_color(t.danger)
                         .text_sm()
                         .w_fill()
-                        .text_align(cpui::Align::Center);
+                        .text_align(crate::blood::Align::Center);
                 }
                 if self.ticket.is_some()
                     && ui
@@ -182,7 +179,7 @@ impl Cwarden {
 
 // Keep the expanded form scrollable at high DPI and when an authentication
 // challenge or a key file adds extra rows.
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn unlock_options_view(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
         let height = ui.window_size().1 - 118.;
@@ -418,10 +415,10 @@ impl Cwarden {
                     ui.row().w_fill().gap(8).children(|ui| {
                         ui.spacer();
                         if ui.button(tr("取消")).ghost().clicked() {
-                            ui.close_dialog(dialog);
+                            ui.close_dialog();
                         }
                         if ui.button(tr("移除")).danger().clicked() {
-                            ui.close_dialog(dialog);
+                            ui.close_dialog();
                             if std::fs::remove_file(&path).is_ok() {
                                 self.save_cache = false;
                                 ui.toast(tr("已移除本機副本"));
@@ -471,7 +468,7 @@ fn credential_row(ui: &mut Ui<'_>, icon: I, draw: impl FnOnce(&mut Ui<'_>)) {
         .bg(t.foreground.alpha(0.055))
         .border(1, t.foreground.alpha(0.10))
         .children(|ui| {
-            ui.icon(icon).size(16).text_color(t.muted_foreground);
+            ui.icon(icon).square(16).text_color(t.muted_foreground);
             draw(ui);
         });
 }

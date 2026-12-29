@@ -6,9 +6,9 @@ pub(super) fn endpoint() -> Result<String> {
     // Isolate side-by-side installations. check_peer also verifies both process images.
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
-    // Windows may preserve the spelling used by a launcher, e.g. cwarden.exe vs Cwarden.exe.
+    // Windows may preserve the spelling used by a launcher, e.g. bloodwarden.exe vs Bloodwarden.exe.
     std::env::current_exe()?.canonicalize()?.hash(&mut h);
-    Ok(format!(r"\\.\pipe\Cwarden.Control.{:x}", h.finish()))
+    Ok(format!(r"\\.\pipe\Bloodwarden.Control.{:x}", h.finish()))
 }
 pub fn client(cmd: &str) -> Result<String> {
     let mut p = File::options()
@@ -16,14 +16,14 @@ pub fn client(cmd: &str) -> Result<String> {
         .write(true)
         .custom_flags(SECURITY_SQOS_PRESENT)
         .open(endpoint()?)
-        .context("Start the matching Cwarden.exe first")?;
+        .context("Start the matching Bloodwarden.exe first")?;
     check_peer(&p, false)?;
     send(&mut p, cmd.as_bytes())?;
     let result = String::from_utf8(frame(&mut p, 1024)?.to_vec())?;
     ensure!(!result.starts_with("error"), "{result}");
     Ok(result)
 }
-pub fn listen(tx: Sender<Event>, wake: cpui::Waker) -> Result<()> {
+pub fn listen(tx: Sender<Event>, wake: crate::blood::Waker) -> Result<()> {
     let mut file = pipe(&endpoint()?)?;
     std::thread::spawn(move || {
         loop {

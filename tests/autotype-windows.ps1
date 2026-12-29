@@ -4,9 +4,9 @@ param([string]$Bin="$PSScriptRoot/../target/release")
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $exe=Get-Item "$Bin/autotype-fixture.exe"
-$root=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("Cwarden-UI-"+[guid]::NewGuid()))
+$root=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("Bloodwarden-UI-"+[guid]::NewGuid()))
 $form=[Windows.Forms.Form]::new()
-$form.Text='Example | Cwarden Auto-Type Test'
+$form.Text='Example | Bloodwarden Auto-Type Test'
 $form.TopMost=$true
 $form.add_Activated({$form.TopMost=$false})
 $form.StartPosition='CenterScreen'
@@ -35,7 +35,7 @@ $timer=[Windows.Forms.Timer]::new()
 $timer.Interval=300000
 $timer.add_Tick({$form.Close()})
 try {
-    $process=Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru -Environment @{CWARDEN_AUTOTYPE_FIXTURE=$root.FullName}
+    $process=Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru -Environment @{BLOODWARDEN_AUTOTYPE_FIXTURE=$root.FullName}
     $timer.Start()
     $form.Show()
     if(!$form.Visible){$form.Hide();$form.Show()}

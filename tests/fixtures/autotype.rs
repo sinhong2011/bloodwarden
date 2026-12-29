@@ -1,8 +1,6 @@
-fn main() {
-    let Some(dir) = std::env::var_os("CWARDEN_AUTOTYPE_FIXTURE") else {
-        return;
-    };
-    let mut app = Cwarden::new();
+fn autotype_fixture() -> Bloodwarden {
+    let dir = std::env::var_os("BLOODWARDEN_AUTOTYPE_FIXTURE").unwrap();
+    let mut app = Bloodwarden::new();
     let form = local::Form {
         path: std::path::PathBuf::from(dir).join("AutoType.kdbx"),
         create: true,
@@ -30,9 +28,5 @@ fn main() {
     app.desktop.start = true;
     app.desktop.hide_next = true;
     app.desktop.keys.titles = true;
-    cpui::run(
-        cpui::Options::new("Cwarden test fixture").themes(theme(false), theme(true)),
-        app,
-    )
-    .unwrap();
+    app
 }

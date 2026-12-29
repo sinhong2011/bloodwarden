@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_PIPE_CONNECTED, GetLastError},
     System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe, GetNamedPipeClientProcessId},
 };
-pub const PIPE: &str = r"\\.\pipe\Cwarden.SSH";
+pub const PIPE: &str = r"\\.\pipe\Bloodwarden.SSH";
 pub struct Message {
     pub peer: String,
     pub bytes: Vec<u8>,
@@ -62,7 +62,7 @@ pub fn identities(v: &Vault) -> Vec<u8> {
     out.extend((keys.len() as u32).to_be_bytes());
     for k in keys {
         put(&mut out, &k);
-        put(&mut out, b"Cwarden");
+        put(&mut out, b"Bloodwarden");
     }
     out
 }
@@ -145,7 +145,7 @@ impl Request {
             .map_err(|_| anyhow::anyhow!("closed"))
     }
 }
-fn serve(file: &mut File, tx: &mpsc::Sender<Message>, wake: &cpui::Waker) -> Result<()> {
+fn serve(file: &mut File, tx: &mpsc::Sender<Message>, wake: &crate::blood::Waker) -> Result<()> {
     let mut pid = 0;
     ensure!(unsafe { GetNamedPipeClientProcessId(file.as_raw_handle(), &mut pid) } != 0);
     let path = bridge::process_path(pid)?;
@@ -181,7 +181,7 @@ fn serve(file: &mut File, tx: &mpsc::Sender<Message>, wake: &cpui::Waker) -> Res
         file.write_all(&frame)?;
     }
 }
-pub fn listen(wake: cpui::Waker) -> Result<Receiver<Message>> {
+pub fn listen(wake: crate::blood::Waker) -> Result<Receiver<Message>> {
     let mut file = bridge::pipe(PIPE)?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -213,11 +213,12 @@ mod tests {
         let encoded = key.to_openssh(ssh_key::LineEnding::LF)?;
         let restored = PrivateKey::from_openssh(encoded.as_str())?;
         let signature: Signature = restored
-            .try_sign(b"Cwarden RSA test")
+            .try_sign(b"Bloodwarden RSA test")
             .map_err(|_| anyhow::anyhow!("signature failed"))?;
         ensure!(signature.algorithm().as_str() == "rsa-sha2-512");
         ensure!(
-            signature::Verifier::verify(key.public_key(), b"Cwarden RSA test", &signature).is_ok()
+            signature::Verifier::verify(key.public_key(), b"Bloodwarden RSA test", &signature)
+                .is_ok()
         );
         Ok(())
     }

@@ -1,8 +1,8 @@
 {
   "description": {
-    "message": "Choose logins in the form, enable save prompts by site, and use passkeys with Cwarden."
+    "message": "Choose logins in the form, enable save prompts by site, and use passkeys with Bloodwarden."
   },
   "fill": {
-    "message": "Fill a login with Cwarden"
+    "message": "Fill a login with Bloodwarden"
   }
 }

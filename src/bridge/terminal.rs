@@ -41,7 +41,7 @@ pub fn client(args: &str) -> Result<()> {
         .write(true)
         .custom_flags(SECURITY_SQOS_PRESENT)
         .open(endpoint()?)
-        .context("Start Cwarden and enable CLI reads in Developer settings")?;
+        .context("Start Bloodwarden and enable CLI reads in Developer settings")?;
     check_peer(&file, false)?;
     send(&mut file, args.as_bytes())?;
     let response = frame(&mut file, MAX)?;
@@ -52,7 +52,7 @@ pub fn client(args: &str) -> Result<()> {
     io::stdout().lock().write_all(&response[1..])?;
     Ok(())
 }
-fn receive(file: &mut File, tx: &SyncSender<Request>, wake: &cpui::Waker) -> Result<Reply> {
+fn receive(file: &mut File, tx: &SyncSender<Request>, wake: &crate::blood::Waker) -> Result<Reply> {
     check_peer(file, true)?;
     let mut pid = 0;
     ensure!(unsafe { GetNamedPipeClientProcessId(file.as_raw_handle(), &mut pid) } != 0);
@@ -78,7 +78,7 @@ fn receive(file: &mut File, tx: &SyncSender<Request>, wake: &cpui::Waker) -> Res
     wake.wake();
     Ok(rx.recv_timeout(Duration::from_secs(90))?)
 }
-pub fn listen(wake: cpui::Waker) -> Result<Receiver<Request>> {
+pub fn listen(wake: crate::blood::Waker) -> Result<Receiver<Request>> {
     let mut file = pipe(&endpoint()?)?;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {

@@ -1,15 +1,15 @@
 #requires -Version 7
-# Run locally on an interactive Windows desktop after cargo build --release.
+# Run locally on an interactive Windows desktop after ./scripts/build.ps1.
 # Launch a separate, locked copy. Never send commands to the installed app.
 param([string]$Bin = "$PSScriptRoot/../target/release")
 $ErrorActionPreference = 'Stop'
-$root = Join-Path ([IO.Path]::GetTempPath()) ("Cwarden-palette-" + [guid]::NewGuid())
+$root = Join-Path ([IO.Path]::GetTempPath()) ("Bloodwarden-palette-" + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $root
-$exe = Join-Path $root 'Cwarden.exe'
+$exe = Join-Path $root 'Bloodwarden.exe'
 $cli = Join-Path $root 'cw.exe'
-Copy-Item "$Bin/cwarden.exe" $exe
+Copy-Item "$Bin/Bloodwarden.exe" $exe
 Copy-Item "$Bin/cw.exe" $cli
-function Wait-CwardenView([bool]$Main, [bool]$Panel) {
+function Wait-BloodwardenView([bool]$Main, [bool]$Panel) {
     for ($n = 0; $n -lt 30; $n++) {
         Start-Sleep -Milliseconds 150
         $state = & $cli status 2>$null | ConvertFrom-Json
@@ -22,17 +22,17 @@ function Wait-CwardenView([bool]$Main, [bool]$Panel) {
 }
 $process = Start-Process $exe -WindowStyle Hidden -PassThru
 try {
-    Wait-CwardenView $true $false
+    Wait-BloodwardenView $true $false
     & $cli hide
-    Wait-CwardenView $false $false
+    Wait-BloodwardenView $false $false
     & $cli palette
-    Wait-CwardenView $false $true
+    Wait-BloodwardenView $false $true
     Start-Sleep -Milliseconds 450
-    Wait-CwardenView $false $true
+    Wait-BloodwardenView $false $true
     & $cli lock
-    Wait-CwardenView $false $false
+    Wait-BloodwardenView $false $false
     & $cli show
-    Wait-CwardenView $true $false
+    Wait-BloodwardenView $true $false
     Write-Host 'PASS standalone palette leaves the main window hidden and closes on lock'
 } finally {
     $process.Refresh()

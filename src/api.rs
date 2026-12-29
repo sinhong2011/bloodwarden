@@ -210,7 +210,11 @@ pub fn connect(login: Login) -> Result<(Session, Vault)> {
     let client = Client::builder()
         .default_headers(headers)
         .redirect(Policy::none())
-        .user_agent("Cwarden/0.4 (Windows)")
+        .user_agent(concat!(
+            "Bloodwarden/",
+            env!("CARGO_PKG_VERSION"),
+            " (Windows)"
+        ))
         .timeout(Duration::from_secs(30))
         .build()?;
     if login.offline {
@@ -239,7 +243,7 @@ pub fn connect(login: Login) -> Result<(Session, Vault)> {
                 .post(format!("{base}/accounts/prelogin{suffix}"))
                 .header(
                     "bitwarden-client-name",
-                    if cloud { "cwarden" } else { "desktop" },
+                    if cloud { "bloodwarden" } else { "desktop" },
                 )
                 .json(&json!({"email":email})),
         )
@@ -276,7 +280,7 @@ pub fn connect(login: Login) -> Result<(Session, Vault)> {
         ("client_id", "desktop"),
         ("deviceType", "6"),
         ("deviceIdentifier", &device),
-        ("deviceName", "Cwarden Windows"),
+        ("deviceName", "Bloodwarden Windows"),
     ];
     if !login.code.trim().is_empty() {
         if login.device_code {
@@ -595,7 +599,7 @@ pub(crate) mod kiri_tests {
         for kind in 2..=8 {
             let mut i = Item::new();
             i.kind = kind;
-            let marker = format!("Cwarden test {kind} {}", Uuid::new_v4());
+            let marker = format!("Bloodwarden test {kind} {}", Uuid::new_v4());
             i.name = marker.clone();
             i.notes = "測試".into();
             for &(field, _, _) in crate::vault::fields(kind) {
@@ -752,7 +756,7 @@ pub(crate) mod kiri_tests {
     #[test]
     #[ignore = "requires a dedicated Kiri SSH test directory"]
     fn kiri_agent_fixture() -> Result<()> {
-        let Some(dir) = std::env::var_os("CWARDEN_AGENT_TEST_DIR") else {
+        let Some(dir) = std::env::var_os("BLOODWARDEN_AGENT_TEST_DIR") else {
             return Ok(());
         };
         let dir = std::path::PathBuf::from(dir);
@@ -760,13 +764,13 @@ pub(crate) mod kiri_tests {
         let (s, v) = fixture()?;
         let key = ssh_key::PrivateKey::random(
             &mut ssh_key::rand_core::UnwrapErr(ssh_key::getrandom::SysRng),
-            if std::env::var_os("CWARDEN_AGENT_RSA").is_some() {
+            if std::env::var_os("BLOODWARDEN_AGENT_RSA").is_some() {
                 ssh_key::Algorithm::Rsa { hash: None }
             } else {
                 ssh_key::Algorithm::Ed25519
             },
         )?;
-        let name = format!("Cwarden SSH test {}", Uuid::new_v4());
+        let name = format!("Bloodwarden SSH test {}", Uuid::new_v4());
         let mut item = Item {
             kind: 5,
             name: name.clone(),
@@ -867,7 +871,7 @@ pub(crate) mod kiri_tests {
     fn kiri_roundtrip() -> Result<()> {
         let (session, v) = fixture()?;
         let mut i = Item::new();
-        let marker = format!("Cwarden 測試 {}", Uuid::new_v4());
+        let marker = format!("Bloodwarden 測試 {}", Uuid::new_v4());
         i.name = marker.clone();
         i.additions
             .push(("test key".into(), "private-test-value".into(), true));

@@ -1,6 +1,6 @@
+use crate::blood::Ui;
 use crate::generate::Generator;
 use clipboard_win::{Clipboard, options::NoClear, raw};
-use cpui::Ui;
 use std::{
     num::NonZeroU32,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},

@@ -189,7 +189,7 @@ impl Query {
     }
 }
 
-impl Cwarden {
+impl Bloodwarden {
     pub(super) fn search_accounts(&self, panel: &Palette) -> Vec<(usize, String, &Vault)> {
         let mut accounts = vec![];
         if self.locked || self.connection.is_none() || self.browser.editing() {

@@ -8,7 +8,7 @@ pub(super) struct Source {
 }
 pub(super) type Accounts = BTreeMap<String, Source>;
 
-impl Cwarden {
+impl Bloodwarden {
     pub(super) fn accounts(&self) -> Accounts {
         let mut out = Accounts::new();
         if let Some(c) = &self.connection

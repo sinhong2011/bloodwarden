@@ -1,10 +1,10 @@
 //! The tray, CLI and palette share command handling and the current vault's guards.
 use super::*;
+use crate::blood::{AppControl, Window};
 use crate::{
     lang::{self, tr},
     tray::Tray,
 };
-use cpui::{AppControl, Window};
 use std::sync::mpsc::SyncSender;
 #[derive(Clone, PartialEq, Eq)]
 pub enum Command {
@@ -59,12 +59,12 @@ impl Timeouts {
 pub struct Desktop {
     pub settings_width: Option<u32>,
     pub sidebar_width: Option<u32>,
-    start: bool,
+    pub(super) start: bool,
     pub time: Timeouts,
     pub keys: hotkeys::Bindings,
     pub tray: Option<Tray>,
     rx: Option<Receiver<Event>>,
-    wake: Option<cpui::Waker>,
+    wake: Option<crate::blood::Waker>,
     pub hide_next: bool,
     pub close_to_tray: bool,
 }
@@ -125,7 +125,7 @@ impl Desktop {
         }
     }
 }
-impl Cwarden {
+impl Bloodwarden {
     pub fn desktop_events(&mut self, app: &mut AppControl<'_>) {
         let d = &mut self.desktop;
         if std::mem::take(&mut d.start) {
@@ -205,7 +205,7 @@ impl Cwarden {
                         .into();
                 }
                 self.present_approval(app);
-                return "Approval requested in Cwarden".into();
+                return "Approval requested in Bloodwarden".into();
             }
             Command::Status => return self.status(app.is_window_visible(Window::MAIN)),
             Command::Hide
@@ -263,7 +263,7 @@ impl Cwarden {
                         p.fill_only = cmd == Command::GlobalFill;
                         p.context = context;
                     }
-                    app.open_window(palette::window(), palette::options(self.logo.clone()));
+                    app.open_window(palette::window(), palette::options());
                 }
             }
             Command::Sleep => {
@@ -311,7 +311,6 @@ impl Desktop {
         );
         if en != lang::english() || before != self.close_to_tray {
             lang::set(en);
-            ui.set_locale(if en { Locale::en() } else { Locale::zh_tw() });
             if let Err(e) = self.persist() {
                 ui.toast(e.to_string());
             }

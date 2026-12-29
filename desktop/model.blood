@@ -1,0 +1,214 @@
+namespace bloodwarden
+
+/// The application publishes one immutable view between ticks. No pointers cross
+/// this boundary except borrowed UTF-8 slices for the duration of a single call.
+extern service Vault {
+    fn init() -> u64 = "bw_init"
+    fn tick(width: u64, height: u64, dark: u64) -> u64 = "bw_tick"
+    fn event(kind: u64, id: u64, value: u64, input: [u8]) = "bw_event"
+    fn bounds(id: u64, x: u64, y: u64, w: u64, h: u64) = "bw_bounds"
+    fn get(index: u64, field: u64) -> u64 = "bw_get"
+    fn text(index: u64, field: u64, mut out: [u8]) -> u64 = "bw_text"
+    fn shutdown() = "bw_shutdown"
+}
+
+const ROW: u64 = 1
+const COLUMN: u64 = 2
+const LABEL: u64 = 3
+const BUTTON: u64 = 4
+const INPUT: u64 = 5
+const SCROLL: u64 = 6
+const SLIDER: u64 = 7
+const SPACER: u64 = 8
+const OVERLAY: u64 = 9
+const ICON: u64 = 10
+const RULE: u64 = 11
+const NOTES: u64 = 12
+const RING: u64 = 13
+const BRAND: u64 = 14
+
+const BOLD: u64 = 1
+const CENTER: u64 = 2
+const JUSTIFY: u64 = 4
+const ACTION: u64 = 8
+const DISABLED: u64 = 16
+const PASSWORD: u64 = 32
+const FOCUS: u64 = 64
+const WRAP: u64 = 128
+const SPLITTER: u64 = 256
+const MONO: u64 = 512
+const CONTEXT: u64 = 1024
+const CLIP: u64 = 2048
+const RIGHT: u64 = 4096
+const REVEALED: u64 = 8192
+const FILL: u64 = 65535
+
+struct Widget {
+    index: u64
+    id: u64
+    kind: u64
+    end: u64
+    key: str
+    path: ui.Id
+    w: u64 = 0
+    h: u64 = 0
+    pad: ui.Insets = ui.Insets {}
+    gap: f32 = 0.0
+    radius: f32 = 0.0
+    bg: u64 = 0
+    fg: u64 = 0
+    border: u64 = 0
+    border_w: f32 = 0.0
+    size: f32 = 14.0
+    flags: u64 = 0
+    text: str = ""
+    hint: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    value: u64 = 0
+    steps: u64 = 0
+    tip: str = ""
+    scroll: u64 = 0
+    backdrop: u64 = 0
+    label: str = ""
+    check: u64 = 0
+    scrollable: bool = false
+    editor: u64 = 0
+    input_id: u64 = 0
+}
+
+fn Widget.has(n: Widget, bit: u64) -> bool { (n.flags & bit) != 0 }
+
+fn Widget.name(n: Widget) -> view str {
+    if !n.label.is_empty() { return n.label }
+    if !n.hint.is_empty() { return n.hint }
+    if !n.tip.is_empty() { return n.tip }
+    if n.kind == INPUT || n.kind == NOTES { return "" }
+    n.text
+}
+
+enum Msg {
+    Click(u64)
+    Menu(u64)
+    Slide(u64, f32)
+    Drag(u64, ui.DragEvent)
+    Edit(u64, u64, ui.FieldChange)
+    Break(u64, u64)
+    Join(u64, u64)
+    MoveLine(u64, u64, u64)
+    Ignore
+}
+
+struct State {
+    items: Vec<Widget> = []
+    editors: Vec<Editor> = []
+    layers: Vec<u64> = []
+    logo: ui.ImageId = ui.ImageId.none()
+    dark: bool = false
+    focus: u64 = 0
+    hover: u64 = 0
+    hover_at: u64 = 0
+    tip_visible: bool = false
+    tip_x: f32 = 0.0
+    tip_y: f32 = 0.0
+    drag_x: f32 = 0.0
+    request: ui.Id = ui.Id.none()
+    scrolls: Map<u64,u64> = Map.new()
+}
+
+fn read(i: u64, field: u64) -> str needs { Vault } {
+    let len = Vault.get(i, field)
+    if len == 0 { return "" }
+    let bytes = std.bytes.Bytes.zeroed(len)
+    let n = {
+        let out = bytes.slice_mut(0,len)
+        Vault.text(i, field, mut out)
+    }
+    if n > len { return "" }
+    if n == len { std.bytes.Bytes.into_str(move bytes) ?? "" } else { bytes.to_str_range(0,n) ?? "" }
+}
+
+fn signed(value: u64) -> f32 { value.to_f32() - 10000.0 }
+fn offset(value: f32) -> u64 { std.f32.round(value + 10000.0).to_u64() }
+
+fn root() -> ui.Id { ui.key("bloodwarden") }
+
+fn widget(i: u64, parent: ui.Id) -> Widget needs { Vault } {
+    let id = Vault.get(i, 2)
+    let key = "${id}"
+    let kind = Vault.get(i, 3)
+    let path = if kind == OVERLAY { root().child("layer${id}").child("position").child(key) } else { parent.child(key) }
+    let pad = ui.Insets {
+        top: Vault.get(i, 28).to_f32(), bottom: Vault.get(i, 29).to_f32(),
+        left: Vault.get(i, 30).to_f32(), right: Vault.get(i, 31).to_f32()
+    }
+    Widget {
+        index:i, id, kind, end: Vault.get(i, 1), key: move key, path
+        w: Vault.get(i, 4), h: Vault.get(i, 5), pad
+        gap: Vault.get(i, 8).to_f32(), radius: Vault.get(i, 9).to_f32()
+        bg: Vault.get(i, 10), fg: Vault.get(i, 11)
+        border: Vault.get(i, 12), border_w: Vault.get(i, 13).to_f32()
+        size: Vault.get(i, 14).to_f32(), flags: Vault.get(i, 15)
+        text: read(i, 16), hint: read(i, 17)
+        x: signed(Vault.get(i, 18)), y: signed(Vault.get(i, 19))
+        value: Vault.get(i, 20), tip: read(i, 21)
+        steps: if kind == SLIDER { Vault.get(i,36) } else { 0 }
+        scroll: Vault.get(i, 23), backdrop: Vault.get(i, 25)
+        label: read(i, 26), check: Vault.get(i, 27), scrollable:Vault.get(i,32) != 0
+    }
+}
+
+/// Derive Blood keys from stable node IDs and their actual parents, so focus,
+/// selection and scrolling survive insertions before the current control.
+fn refresh(mut s: State) needs { Vault } {
+    let count = Vault.get(0, 0)
+    clear_descriptors(mut s.items)
+    s.items.clear()
+    s.layers.clear()
+    let old = std.mem.replace(mut s.editors, [])
+    let ancestors: Vec<u64> = []
+    for i in 0..count {
+        while !ancestors.is_empty() && s.items[ancestors[ancestors.len() - 1]].end <= i {
+            let _ = ancestors.pop() ?? 0
+        }
+        let parent = if ancestors.is_empty() { root().child("body") } else { s.items[ancestors[ancestors.len() - 1]].path }
+        let n = widget(i, parent)
+        if n.end <= i || n.end > count { break }
+        if n.kind == OVERLAY { s.layers.push(i) }
+        if n.kind == INPUT || n.kind == NOTES {
+            if !ancestors.is_empty() { s.items[ancestors[ancestors.len() - 1]].input_id = n.id }
+            n.editor = s.editors.len()
+            if s.focus == n.id && !n.has(DISABLED) && (n.has(PASSWORD) || n.has(REVEALED)) &&
+                old.find_index(|e| e.id == n.id && e.path == n.path && e.secret != n.has(PASSWORD)) is .Some {
+                s.request = control(n)
+            }
+            let ed = reconcile(mut old, n)
+            for f in mut ed.lines { f.read_only = n.has(DISABLED) }
+            if Vault.get(i, 24) != 0 && !ed.lines.is_empty() { ed.lines[0].select_all() }
+            n.text.zeroize()
+            s.editors.push(move ed)
+        }
+        if n.has(FOCUS) && !n.has(DISABLED) { s.request = control(n) }
+        if n.end > i + 1 { ancestors.push(i) }
+        s.items.push(move n)
+    }
+    clear_editors(mut old)
+}
+
+fn clear_descriptors(mut items: Vec<Widget>) {
+    for n in mut items {
+        n.text.zeroize()
+        n.tip.zeroize()
+        n.hint.zeroize()
+        n.label.zeroize()
+    }
+}
+
+fn clear_editors(mut editors: Vec<Editor>) {
+    for ed in mut editors {
+        for f in mut ed.lines {
+            f.value.zeroize()
+            f.marked_line.zeroize()
+        }
+    }
+}

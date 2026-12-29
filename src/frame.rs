@@ -1,15 +1,9 @@
 //! Match the native window boundary to the painted surface. In particular, a
-//! DWM backdrop fills even the transparent pixels outside a rounded CPUI box.
-use cpui::{
-    Ui,
-    raw_window_handle::{HasWindowHandle, RawWindowHandle},
-};
+//! DWM backdrop fills even the transparent pixels outside a rounded Blood box.
+use crate::blood::Ui;
 use windows_sys::Win32::{
     Foundation::RECT,
-    Graphics::{
-        Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
-        Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn},
-    },
+    Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn},
     UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsZoomed},
 };
 
@@ -24,13 +18,10 @@ pub struct Corners {
 }
 impl Corners {
     pub fn sync(&mut self, ui: &Ui<'_>, radius: i32) {
-        let Ok(handle) = ui.window_handle() else {
+        let Some(handle) = ui.hwnd() else {
             return;
         };
-        let RawWindowHandle::Win32(win) = handle.as_raw() else {
-            return;
-        };
-        let hwnd = win.hwnd.get() as _;
+        let hwnd = handle.get() as _;
         let mut rect = RECT::default();
         // SAFETY: this handle is borrowed from the current UI frame. Use the
         // actual outer pixel bounds, including fractional Windows scaling.
@@ -47,37 +38,26 @@ impl Corners {
             } else {
                 (radius as f32 * ui.scale_factor()).round() as i32
             };
-            let key = (win.hwnd.get(), w, h, r);
+            let key = (handle.get(), w, h, r);
             if self.applied == Some(key) {
                 return;
             }
-            if radius == 0 {
-                // Settings retains its native Windows title bar and resize frame.
-                let pref = DWMWCP_ROUND;
-                DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-                    (&pref as *const i32).cast(),
-                    size_of_val(&pref) as u32,
-                );
+            let region = if r == 0 {
+                std::ptr::null_mut()
             } else {
-                let region = if r == 0 {
-                    std::ptr::null_mut()
-                } else {
-                    // GDI excludes the last scanline and column of the round rect.
-                    let region = rounded_region(w, h, r);
-                    if region.is_null() {
-                        return;
-                    }
-                    region
-                };
-                // On success the window manager owns the region.
-                if SetWindowRgn(hwnd, region, 1) == 0 {
-                    if !region.is_null() {
-                        DeleteObject(region);
-                    }
+                // GDI excludes the last scanline and column of the round rect.
+                let region = rounded_region(w, h, r);
+                if region.is_null() {
                     return;
                 }
+                region
+            };
+            // On success the window manager owns the region.
+            if SetWindowRgn(hwnd, region, 1) == 0 {
+                if !region.is_null() {
+                    DeleteObject(region);
+                }
+                return;
             }
             self.applied = Some(key);
         }

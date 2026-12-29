@@ -126,11 +126,11 @@ pub fn tr(value: &str) -> &str {
         "保險庫已鎖定" => "Vault locked",
         "檔案無法存取，正在等待重新連線" => "File unavailable. Waiting to reconnect",
         "檔案檢查中斷" => "File check interrupted",
-        "已鎖定  —  Cwarden" => "Locked  —  Cwarden",
-        "確認儲存密碼  —  Cwarden" => "Confirm save  —  Cwarden",
-        "確認通行金鑰  —  Cwarden" => "Confirm passkey  —  Cwarden",
-        "確認自動填入  —  Cwarden" => "Confirm autofill  —  Cwarden",
-        "開啟保險庫  —  Cwarden" => "Open vault  —  Cwarden",
+        "已鎖定  —  Bloodwarden" => "Locked  —  Bloodwarden",
+        "確認儲存密碼  —  Bloodwarden" => "Confirm save  —  Bloodwarden",
+        "確認通行金鑰  —  Bloodwarden" => "Confirm passkey  —  Bloodwarden",
+        "確認自動填入  —  Bloodwarden" => "Confirm autofill  —  Bloodwarden",
+        "開啟保險庫  —  Bloodwarden" => "Open vault  —  Bloodwarden",
         " · 外部變更" => " · File changed",
         " · 編輯中" => " · Editing",
         " · 唯讀" => " · Read-only",
@@ -185,7 +185,7 @@ pub fn tr(value: &str) -> &str {
         "已設定" => "Configured",
         "重新同步  Ctrl+R" => "Sync  Ctrl+R",
         "外部檔案已變更。草稿仍在，已暫停儲存。" => {
-            "File changed outside Cwarden. Draft preserved, saving paused."
+            "File changed outside Bloodwarden. Draft preserved, saving paused."
         }
         "外部檔案已變更，正在重新載入。" => "File changed. Reloading…",
         "保留草稿並同步" => "Keep draft and sync",
@@ -215,11 +215,11 @@ pub fn tr(value: &str) -> &str {
         "允許此網站後，點欄位右側的鑰匙或按 Alt + ↓。送出表單後可在桌面確認儲存或更新密碼。" => {
             "Allow the site, then choose a login below the field or press Alt + ↓. Confirm saves and password changes on desktop."
         }
-        "選擇「本頁使用 Cwarden 通行金鑰」，再點網站的建立或登入按鈕。每次都需要 Windows Hello。" => {
-            "Choose “Use Cwarden passkey on this page”, then start registration or sign-in. Windows Hello is required each time."
+        "選擇「本頁使用 Bloodwarden 通行金鑰」，再點網站的建立或登入按鈕。每次都需要 Windows Hello。" => {
+            "Choose “Use Bloodwarden passkey on this page”, then start registration or sign-in. Windows Hello is required each time."
         }
-        "在 Chrome 或 Edge 擴充功能頁開啟開發人員模式，載入下方資料夾。只想填入一次時，可直接點工具列的 Cwarden。" => {
-            "Enable developer mode in Chrome or Edge and load this folder unpacked. Click Cwarden in the toolbar for one-time fill."
+        "在 Chrome 或 Edge 擴充功能頁開啟開發人員模式，載入下方資料夾。只想填入一次時，可直接點工具列的 Bloodwarden。" => {
+            "Enable developer mode in Chrome or Edge and load this folder unpacked. Click Bloodwarden in the toolbar for one-time fill."
         }
         "停用瀏覽器連線" => "Disconnect browser",
         "啟用 Chrome 與 Edge 連線" => "Connect Chrome and Edge",
@@ -256,6 +256,7 @@ pub fn tr(value: &str) -> &str {
         "加入最愛" => "Add favorite",
         "編輯" => "Edit",
         "確認" => "Confirm",
+        "確認刪除" => "Confirm deletion",
         "密碼" => "Password",
         "複製密碼" => "Copy password",
         "少於 12 個字元" => "Under 12 characters",
@@ -539,12 +540,12 @@ pub fn tr(value: &str) -> &str {
         "請回到網站重試" => "Please retry on the website",
         "已重新讀取 KeePass 檔案" => "KeePass file reloaded",
         "已與伺服器同步" => "Synced with server",
-        "顯示 Cwarden" => "Show Cwarden",
+        "顯示 Bloodwarden" => "Show Bloodwarden",
         "命令面板" => "Command palette",
         "鎖定全部" => "Lock all",
         "鎖定所有保險庫" => "Lock all vaults",
         "隱藏到系統匣" => "Hide to tray",
-        "結束 Cwarden" => "Quit Cwarden",
+        "結束 Bloodwarden" => "Quit Bloodwarden",
         "同步" => "Sync",
         "新增保險庫" => "Open another vault",
         "搜尋項目或輸入 > 查找命令" => "Search items or type > for commands",

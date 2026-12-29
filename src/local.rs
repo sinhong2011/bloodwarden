@@ -71,7 +71,7 @@ impl Form {
                 parallelism: 4,
                 version: Default::default(),
             };
-            db.root_mut().name = "Cwarden".into();
+            db.root_mut().name = "Bloodwarden".into();
             self.write = true;
             self.create = false;
             publish(&self.path, &db, &key, None)?
@@ -981,7 +981,7 @@ mod tests {
         i.data.insert("password", "secret-2".into());
         let (v, id) = store.apply(&v, Change::Save(Box::new(i)))?;
         assert_eq!(v.get(id.unwrap()).unwrap().history[0].1, "secret-1");
-        if std::env::var_os("CWARDEN_INTEROP_TEST").is_some() {
+        if std::env::var_os("BLOODWARDEN_INTEROP_TEST").is_some() {
             fs::copy(path, ".build/interop-edited.kdbx")?;
         }
         Ok(())

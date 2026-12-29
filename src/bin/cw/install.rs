@@ -35,19 +35,19 @@ pub fn run(install: bool) -> Result<()> {
     );
     if install {
         ensure!(
-            folder.join("Cwarden.exe").is_file(),
-            "Keep Cwarden.exe beside cw.exe"
+            folder.join("Bloodwarden.exe").is_file(),
+            "Keep Bloodwarden.exe beside cw.exe"
         );
         for entry in folder.read_dir()? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().to_lowercase();
             ensure!(
-                matches!(name.as_str(), "cw.exe" | "cwarden.exe")
+                matches!(name.as_str(), "cw.exe" | "bloodwarden.exe")
                     || !matches!(
                         name.rsplit('.').next(),
                         Some("exe" | "cmd" | "bat" | "com" | "ps1")
                     ),
-                "Place cw.exe and Cwarden.exe in a dedicated directory first"
+                "Place cw.exe and Bloodwarden.exe in a dedicated directory first"
             );
         }
     }
@@ -112,9 +112,9 @@ pub fn run(install: bool) -> Result<()> {
 }
 #[test]
 fn path_roundtrip() {
-    let base = r"%TOOLS%;D:\Cwarden2;C:\other;";
-    let dir = r"D:\Cwarden";
+    let base = r"%TOOLS%;D:\Bloodwarden2;C:\other;";
+    let dir = r"D:\Bloodwarden";
     let p = updated(base, dir, true);
-    assert_eq!(updated(&p, r"d:\cwarden", true), p);
+    assert_eq!(updated(&p, r"d:\bloodwarden", true), p);
     assert_eq!(updated(&p, dir, false), base);
 }

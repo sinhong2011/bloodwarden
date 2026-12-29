@@ -38,7 +38,7 @@ impl Sync {
     }
 }
 impl Connection {
-    pub fn background(&mut self, browser: &mut Browser, wake: &cpui::Waker) -> bool {
+    pub fn background(&mut self, browser: &mut Browser, wake: &crate::blood::Waker) -> bool {
         let Backend::Remote(s) = self.session.as_ref() else {
             return false;
         };
@@ -114,8 +114,8 @@ impl Connection {
         false
     }
 }
-impl Cwarden {
-    pub fn tick(&mut self, app: &mut cpui::AppControl<'_>) {
+impl Bloodwarden {
+    pub fn tick(&mut self, app: &mut crate::blood::AppControl<'_>) {
         let has_unlocked =
             self.connection.is_some() || self.tabs.iter().any(|tab| tab.connection.is_some());
         if !has_unlocked {
@@ -180,7 +180,7 @@ mod tests {
             vault: Arc::new(v),
             sync: Default::default(),
         };
-        let wake = cpui::Waker::new(|| {});
+        let wake = crate::blood::Waker::new(|| {});
         let mut b = Browser {
             draft: Some(Box::new(Item::new())),
             ..Default::default()

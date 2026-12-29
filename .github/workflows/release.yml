@@ -45,6 +45,8 @@ jobs:
           echo "annotation=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
           git merge-base --is-ancestor "$sha" origin/main
           test "$(git show "$sha:extension/manifest.json" | jq -r .version)" = "${TAG#v}"
+          test "$(git show "$sha:desktop/package.blood" | awk -F'"' '/^[[:space:]]*version:/ {print $2}')" = "${TAG#v}"
+          test "$(git show "$sha:Cargo.toml" | awk -F'"' '/^version =/ {print $2}')" = "${TAG#v}"
           run=$(gh run list --workflow ci.yml --branch main --commit "$sha" --event push --status success --json databaseId --jq '.[0].databaseId // empty')
           [[ "$run" =~ ^[0-9]+$ ]]
           echo "run=$run" >> "$GITHUB_OUTPUT"
@@ -69,12 +71,12 @@ jobs:
         run: |
           set -euo pipefail
           cd "$(dirname "$(find release -name SHA256SUMS.txt -type f)")"
-          desktop="Cwarden-Windows-x64-${TAG#v}.zip"
-          extension="Cwarden-extension-${TAG#v}.zip"
+          desktop="Bloodwarden-Windows-x64-${TAG#v}.zip"
+          extension="Bloodwarden-extension-${TAG#v}.zip"
           sha256sum "$desktop" "$extension" | diff - SHA256SUMS.txt
           unzip -tq "$desktop"
           unzip -tq "$extension"
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$ANNOTATION"
           gh api "repos/$GH_REPO/git/tags/$ANNOTATION" --jq .message > notes.md
           gh release create "$TAG" "$desktop" "$extension" SHA256SUMS.txt \
-            --verify-tag --title "Cwarden $TAG" --notes-file notes.md
+            --verify-tag --title "Bloodwarden $TAG" --notes-file notes.md

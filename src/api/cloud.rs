@@ -556,7 +556,7 @@ pub(super) mod tests {
         v.items = Import::parse(&serde_json::to_vec(&raw)?, "", &v)?.items;
         let data = export(&v, None, "test password 123")?;
         // Optional cross-check with Triwarden's independent verifier, using synthetic data only.
-        if let Some(verifier) = std::env::var_os("CWARDEN_VERIFY_EXPORT") {
+        if let Some(verifier) = std::env::var_os("BLOODWARDEN_VERIFY_EXPORT") {
             let dir = tempfile::tempdir()?;
             let file = dir.path().join("fixture.json");
             std::fs::write(&file, &data)?;

@@ -61,7 +61,7 @@ pub enum Decision {
 
 const HOST: &str = "com.cwarden.bridge";
 const EXT: &str = "chrome-extension://cfpfkfdmecmlkcefnlmkfcpjdafnlcki/";
-const PIPE: &str = r"\\.\pipe\Cwarden.Browser.2";
+const PIPE: &str = r"\\.\pipe\Bloodwarden.Browser.2";
 const BROWSERS: [&str; 2] = [r"Software\Google\Chrome", r"Software\Microsoft\Edge"];
 const LIMIT: usize = 65536;
 type Reply = Zeroizing<Vec<u8>>;
@@ -224,7 +224,7 @@ fn manifest() -> Result<PathBuf> {
 }
 fn config() -> Result<Value> {
     Ok(
-        json!({"name":HOST,"description":"Cwarden for Windows","type":"stdio","path":std::env::current_exe()?,"allowed_origins":[EXT]}),
+        json!({"name":HOST,"description":"Bloodwarden for Windows","type":"stdio","path":std::env::current_exe()?,"allowed_origins":[EXT]}),
     )
 }
 fn reg(browser: &str) -> String {
@@ -408,11 +408,15 @@ pub(crate) fn pipe(name: &str) -> Result<File> {
     };
     ensure!(
         h != INVALID_HANDLE_VALUE,
-        "瀏覽器連線無法啟動，請檢查是否已開啟其他 Cwarden 視窗"
+        "瀏覽器連線無法啟動，請檢查是否已開啟其他 Bloodwarden 視窗"
     );
     Ok(unsafe { File::from_raw_handle(h) })
 }
-fn handle(file: &mut File, tx: &mpsc::Sender<Request>, wake: &cpui::Waker) -> Result<Reply> {
+fn handle(
+    file: &mut File,
+    tx: &mpsc::Sender<Request>,
+    wake: &crate::blood::Waker,
+) -> Result<Reply> {
     check_peer(file, true)?;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -498,7 +502,7 @@ impl Bridge {
     pub fn clear_picker(&mut self) {
         self.picker = Picker::default();
     }
-    pub fn start(&mut self, wake: cpui::Waker) -> Result<()> {
+    pub fn start(&mut self, wake: crate::blood::Waker) -> Result<()> {
         self.started = true;
         self.enabled = installed().unwrap_or(false);
         if !self.enabled || self.rx.is_some() {
@@ -528,7 +532,7 @@ impl Bridge {
     }
     pub fn update(
         &mut self,
-        app: &mut cpui::AppControl<'_>,
+        app: &mut crate::blood::AppControl<'_>,
         accept: bool,
         vault: Option<&Arc<Vault>>,
         writable: bool,
@@ -568,8 +572,8 @@ impl Bridge {
             let show = r.save.is_none();
             self.request = Some(r);
             if show {
-                app.show_window(cpui::Window::MAIN);
-                app.focus_window(cpui::Window::MAIN);
+                app.show_window(crate::blood::Window::MAIN);
+                app.focus_window(crate::blood::Window::MAIN);
             }
         }
         Ok(None)
@@ -674,7 +678,7 @@ mod tests {
     }
     #[test]
     fn pipe_confirmation() -> Result<()> {
-        let name = format!(r"\\.\pipe\Cwarden.Test.{}", uuid::Uuid::new_v4());
+        let name = format!(r"\\.\pipe\Bloodwarden.Test.{}", uuid::Uuid::new_v4());
         let mut server = pipe(&name)?;
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::spawn(move || -> Result<()> {
@@ -684,7 +688,7 @@ mod tests {
                     || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED,
                 "connect"
             );
-            let msg = handle(&mut server, &tx, &cpui::Waker::new(|| {}))?;
+            let msg = handle(&mut server, &tx, &crate::blood::Waker::new(|| {}))?;
             send(&mut server, &msg)?;
             unsafe { FlushFileBuffers(h) };
             unsafe { DisconnectNamedPipe(h) };

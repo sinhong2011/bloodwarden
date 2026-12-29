@@ -443,7 +443,7 @@ pub enum Choice {
     Create,
     Sign(Uuid, usize),
 }
-impl crate::Cwarden {
+impl crate::Bloodwarden {
     pub fn use_passkey(&mut self, choice: Choice) {
         use crate::{Change, Connection, hello};
         use std::{
@@ -588,7 +588,7 @@ mod tests {
         pk.verify(&signed, &get("signature")).unwrap();
         *signed.last_mut().unwrap() ^= 1;
         assert!(pk.verify(&signed, &get("signature")).is_err());
-        if std::env::var_os("CWARDEN_INTEROP_TEST").is_some() {
+        if std::env::var_os("BLOODWARDEN_INTEROP_TEST").is_some() {
             std::fs::write(
                 ".build/passkey-fixture.json",
                 serde_json::to_vec(&[registration, assertion])?,

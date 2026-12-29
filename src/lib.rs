@@ -1,8 +1,8 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod api;
 mod attachments;
 mod autotype;
 mod background;
+mod blood;
 mod breach;
 mod bridge;
 mod cache;
@@ -37,8 +37,8 @@ mod vault;
 mod view;
 mod workspace;
 
+use crate::blood::{App, Color, Options, Shortcut, Theme, Ui};
 use api::{Action, Change, Login, Session};
-use cpui::{App, Bitmap, Color, Locale, Options, Shortcut, Theme, Ui};
 use generate::Generator;
 use std::{
     sync::{
@@ -133,11 +133,8 @@ impl Browser {
         self.confirm = None;
     }
     fn show_audit(&mut self, filter: health::Filter, selected: Option<Uuid>) {
-        self.page = Page::Audit;
+        self.navigate_to(Page::Audit, selected);
         self.audit = filter;
-        self.search.clear();
-        self.select(selected);
-        self.reveal_selection = true;
     }
     fn new_item(&mut self) {
         let mut i = Item::new();
@@ -336,17 +333,18 @@ struct Connection {
     vault: Arc<Vault>,
 }
 type Job = anyhow::Result<(Connection, Option<Uuid>)>;
-struct Cwarden {
+struct Bloodwarden {
+    #[cfg(any(test, feature = "ui-fixture"))]
+    fixture_dir: Option<tempfile::TempDir>,
     dev: developer::Developer,
     settings_tab: settings::Pane,
     recent: recent::Recent,
     backdrop: lock_view::Backdrop,
-    corners: [frame::Corners; 4],
+    corners: frame::Corners,
     desktop: desktop::Desktop,
     palette: Option<palette::Palette>,
     ticker: Option<Arc<()>>,
     auto_sync: bool,
-    logo: Bitmap,
     tabs: Vec<workspace::Tab>,
     index: usize,
     collapsed: bool,
@@ -377,7 +375,7 @@ struct Cwarden {
     timed_out: bool,
     epoch: u64,
 }
-impl Cwarden {
+impl Bloodwarden {
     fn new() -> Self {
         Self {
             settings_tab: Default::default(),
@@ -386,6 +384,8 @@ impl Cwarden {
             backdrop: Default::default(),
             corners: Default::default(),
             tabs: vec![],
+            #[cfg(any(test, feature = "ui-fixture"))]
+            fixture_dir: None,
             desktop: Default::default(),
             palette: None,
             ticker: None,
@@ -395,7 +395,6 @@ impl Cwarden {
             tab_list: false,
             watch: Default::default(),
             notice: None,
-            logo: Bitmap::from_png(include_bytes!("../assets/cwarden.png")).expect("vault icon"),
             server: 0,
             local: Default::default(),
             confirm: String::new(),
@@ -733,11 +732,11 @@ impl Cwarden {
                 if let Some(id) = id {
                     let v = &self.connection.as_ref().unwrap().vault;
                     if !self.browser.matches(v).iter().any(|i| i.id == id) {
-                        self.browser.page = Page::All;
-                        self.browser.search.clear();
+                        self.browser.navigate_to(Page::All, Some(id));
+                    } else {
+                        self.browser.select(Some(id));
+                        self.browser.reveal_selection = true;
                     }
-                    self.browser.select(Some(id));
-                    self.browser.reveal_selection = true;
                 }
                 if let Some((id, group)) = next {
                     self.browser
@@ -773,8 +772,8 @@ impl Cwarden {
         }
     }
 }
-impl App for Cwarden {
-    fn close_requested(&mut self, window: cpui::Window) -> bool {
+impl App for Bloodwarden {
+    fn close_requested(&mut self, window: crate::blood::Window) -> bool {
         if window == developer::approval::window() {
             self.dev.cancel();
             return true;
@@ -789,11 +788,12 @@ impl App for Cwarden {
         }
         !self.desktop.defer_close()
     }
-    fn update(&mut self, app: &mut cpui::AppControl<'_>) {
-        if !app.windows().contains(&cpui::Window::MAIN) {
+    fn update(&mut self, app: &mut crate::blood::AppControl<'_>) {
+        if !app.windows().contains(&crate::blood::Window::MAIN) {
             app.quit();
             return;
         }
+        self.clipboard.clear(false);
         self.desktop_events(app);
         self.tick(app);
         self.developer_events(app);
@@ -851,15 +851,15 @@ impl App for Cwarden {
                 if let Some(panel) = self.palette.as_mut() {
                     panel.context = Some(palette::Context::Request(Box::new(request)));
                     panel.fill_only = true;
-                    app.open_window(palette::window(), palette::options(self.logo.clone()));
+                    app.open_window(palette::window(), palette::options());
                 }
             }
             Ok(None) if !saving && self.bridge.saving() && !tray_open => {
                 if let Some(tray) = &self.desktop.tray {
                     self.open_tray(app, tray.anchor(), None);
                 } else {
-                    app.show_window(cpui::Window::MAIN);
-                    app.focus_window(cpui::Window::MAIN);
+                    app.show_window(crate::blood::Window::MAIN);
+                    app.focus_window(crate::blood::Window::MAIN);
                 }
             }
             Ok(None) => {}
@@ -868,17 +868,17 @@ impl App for Cwarden {
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         if ui.window() == developer::approval::window() {
-            self.corners[3].sync(ui, 16);
+            self.corners.sync(ui, 16);
             self.approval_ui(ui);
             return;
         }
         if ui.window() == settings::window() {
-            self.corners[2].sync(ui, 0);
+            self.corners.sync(ui, frame::RADIUS);
             self.settings_ui(ui);
             return;
         }
         if ui.window() == palette::window() {
-            self.corners[1].sync(ui, frame::RADIUS);
+            self.corners.sync(ui, frame::RADIUS);
             self.floating_ui(ui);
             return;
         }
@@ -889,7 +889,6 @@ impl App for Cwarden {
         {
             self.browser.scan.poll(v, ui);
         }
-        self.clipboard.clear(false);
         self.expire_tabs();
         if self.connection.is_some() || self.clipboard.pending() || !self.tabs.is_empty() {
             ui.request_repaint_after(Duration::from_secs(1));
@@ -907,7 +906,7 @@ impl App for Cwarden {
                 let input = ui.input();
                 if input.pressed
                     || input.scroll != 0.0
-                    || !input.text.is_empty()
+                    || input.edited()
                     || !input.shortcuts.is_empty()
                     || !input.keys.is_empty()
                 {
@@ -932,12 +931,12 @@ impl App for Cwarden {
         ui.set_title(self.title());
         let glass = self.locked && self.connection.is_none() && !self.tab_list;
         let background = self.backdrop.background(ui, glass);
-        self.corners[0].sync(ui, frame::RADIUS);
+        self.corners.sync(ui, frame::RADIUS);
         // Windows leaves layered windows square. Shape the alpha of the outer
         // surface itself, keeping every edge filled when maximized.
         let maximized = ui.window_maximized();
         let edge = if ui.theme().is_dark() {
-            Color::hex(0xffffff).alpha(0.18)
+            Color::hex(0x3c3d45)
         } else {
             Color::hex(0x15151a).alpha(0.22)
         };
@@ -993,6 +992,12 @@ impl App for Cwarden {
     }
 }
 fn device_id() -> Uuid {
+    // Offline UI exercises must not read or create a user's device ID.
+    if cfg!(test)
+        || cfg!(feature = "ui-fixture") && std::env::var_os("BLOODWARDEN_UI_FIXTURE").is_some()
+    {
+        return Uuid::new_v4();
+    }
     // Keep the same device identifier across logins, independently of the opt-in cache.
     let Some(root) = std::env::var_os("LOCALAPPDATA") else {
         return Uuid::new_v4();
@@ -1011,19 +1016,24 @@ fn device_id() -> Uuid {
     id
 }
 fn theme(dark: bool) -> Theme {
-    // DEEIX-AI/Winc winc-theme: Night and Day default palettes.
-    let mut t = if dark { Theme::dark() } else { Theme::light() }
-        .with_accent(Color::hex(if dark { 0x37567f } else { 0x365b87 }))
-        .with_radius(5)
-        .with_font_size(14);
+    let mut t = Theme {
+        dark,
+        accent: Color::hex(if dark { 0xb82d50 } else { 0xad2145 }),
+        font_size: 14,
+        font_size_sm: 12.,
+        radius: 8,
+        control_height: 34.,
+        spacing: 6.,
+        ..Default::default()
+    };
     let colors = if dark {
         [
-            0x1b1b20, 0x26262b, 0x303035, 0x38383d, 0xf3f3f5, 0xaaaab4, 0xbdbdc6, 0x424247,
+            0x17181d, 0x23252c, 0x2c2e36, 0x38383d, 0xf3f3f5, 0xaaaab4, 0xff8eaa, 0x4c2736,
             0xe06c68, 0xe0a458, 0x59c682,
         ]
     } else {
         [
-            0xf1f2f6, 0xfafbfc, 0xeff0f2, 0xdadce0, 0x26292d, 0x5f6570, 0x345e93, 0xe1e5eb,
+            0xf1f2f6, 0xfafbfc, 0xeff0f2, 0xdadce0, 0x26292d, 0x5f6570, 0xa12244, 0xf7dee6,
             0xc2373a, 0x9a6200, 0x16805f,
         ]
     };
@@ -1040,20 +1050,26 @@ fn theme(dark: bool) -> Theme {
         t.warning,
         t.success,
     ] = colors.map(Color::hex);
-    if dark {
-        t.selection = Color::hex(0xffffff).alpha(0.12);
-    }
     t.secondary = t.muted;
     t.secondary_foreground = t.foreground;
     t.accent_foreground = Color::hex(0xffffff);
     t
 }
-fn main() -> Result<(), cpui::Error> {
+fn startup() -> Option<Bloodwarden> {
+    #[cfg(feature = "ui-fixture")]
+    if !cfg!(feature = "autotype-fixture") || std::env::var_os("BLOODWARDEN_UI_FIXTURE").is_some() {
+        // Do not fall through to a real vault or native messaging if the
+        // synthetic renderer is launched without a scenario.
+        return std::env::var("BLOODWARDEN_UI_FIXTURE")
+            .ok()
+            .map(|mode| ui_fixture(&mode));
+    }
+
     if let Some(arg) = std::env::args().nth(1)
         && arg.starts_with("chrome-extension://")
     {
         bridge::native(&arg);
-        return Ok(());
+        return None;
     }
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|s| s == "--read") {
@@ -1063,7 +1079,7 @@ fn main() -> Result<(), cpui::Error> {
             eprintln!("{e}");
             std::process::exit(1);
         }
-        return Ok(());
+        return None;
     }
     if args.get(1).is_some_and(|s| s == "--cli") {
         let command = args.get(2).and_then(|s| s.to_str()).unwrap_or_default();
@@ -1081,12 +1097,16 @@ fn main() -> Result<(), cpui::Error> {
                 std::process::exit(1);
             }
         }
-        return Ok(());
+        return None;
     }
     if args.len() == 1 && bridge::control::client("show").is_ok() {
-        return Ok(());
+        return None;
     }
-    let mut app = Cwarden::new();
+    #[cfg(feature = "autotype-fixture")]
+    if std::env::var_os("BLOODWARDEN_AUTOTYPE_FIXTURE").is_some() {
+        return Some(autotype_fixture());
+    }
+    let mut app = Bloodwarden::new();
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
         app.dev.init(std::path::PathBuf::from(&dir).join("Cwarden"));
         app.recent = recent::Recent::open(std::path::PathBuf::from(dir).join("Cwarden/recent.dat"));
@@ -1095,50 +1115,34 @@ fn main() -> Result<(), cpui::Error> {
     app.settings_tab = settings::load_pane();
     app.clipboard.seconds = app.desktop.time.seconds;
     app.restore_destination(args.get(1).map(std::path::PathBuf::from));
-    let options = Options::new("Cwarden")
-        .transparent(true)
-        .decorations(false)
-        .size(1190, 800)
-        .min_size(960, 640)
-        .locale(if lang::english() {
-            Locale::en()
-        } else {
-            Locale::zh_tw()
-        })
-        .themes(theme(false), theme(true))
-        .icon(app.logo.clone());
-    cpui::run(options, app)
+    Some(app)
 }
+#[cfg(feature = "autotype-fixture")]
+include!("../tests/fixtures/autotype.rs");
+#[cfg(any(test, feature = "ui-fixture"))]
+include!("../tests/fixtures/ui.rs");
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cpui_test::{Harness, Role, Setup};
-    fn palette_window(h: &mut Harness<Cwarden>) {
+    use crate::blood::test::{Harness, Role, Setup};
+    fn palette_window(h: &mut Harness<Bloodwarden>) {
         assert!(h.app.floating());
-        h.ctx
-            .set_windows(palette::window(), &[cpui::Window::MAIN, palette::window()]);
+        h.show(palette::window());
         h.resize(614, 382);
     }
-    fn primary(h: &mut Harness<Cwarden>) {
-        h.ctx.set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN]);
+    fn primary(h: &mut Harness<Bloodwarden>) {
+        h.show(crate::blood::Window::MAIN);
         h.resize(1190, 800);
         h.frame();
     }
-    fn screen(dark: bool) -> Harness<Cwarden> {
+    fn screen(dark: bool) -> Harness<Bloodwarden> {
         Harness::with(
-            Setup::new()
-                .size(1190, 800)
-                .fonts(cpui::FontSet::default())
-                .theme(theme(dark)),
-            Cwarden::new(),
+            Setup::new().size(1190, 800).theme(theme(dark)),
+            Bloodwarden::new(),
         )
     }
-    fn snapshot(h: &Harness<Cwarden>, name: &str) {
-        if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-            h.assert_snapshot(name);
-        }
-    }
+
     #[test]
     #[ignore = "changes process locale, run with --test-threads=1"]
     fn english_ui() {
@@ -1146,7 +1150,7 @@ mod tests {
         let mut h = screen(true);
         h.frame();
         h.get(Role::Button, "Sign in");
-        snapshot(&h, "english");
+        h.assert_scene("english");
         lang::set(false);
     }
     #[test]
@@ -1165,12 +1169,12 @@ mod tests {
         h.frame();
         h.type_text("快捷鍵");
         h.frame();
-        h.key(cpui::Key::Enter);
+        h.key(crate::blood::Key::Enter);
         h.frame();
         h.frame();
         h.get(Role::Button, "還原預設");
-        snapshot(&h, "hotkeys");
-        h.key(cpui::Key::Escape);
+        h.assert_scene("hotkeys");
+        h.key(crate::blood::Key::Escape);
         h.frame();
         assert!(h.app.palette.is_none());
     }
@@ -1192,7 +1196,7 @@ mod tests {
         h.click(Role::Button, "More unlock options");
         h.frame();
         h.get(Role::Button, "Open offline (read-only)");
-        snapshot(&h, "unlock-options");
+        h.assert_scene("unlock-options");
         h.click(Role::Button, "Vault actions");
         h.frame();
         h.click(Role::MenuItem, "Delete local offline copy");
@@ -1208,14 +1212,14 @@ mod tests {
         h.frame();
         h.click(Role::Button, "更多解鎖選項");
         h.frame();
-        snapshot(&h, "unlock-options-zh");
+        h.assert_scene("unlock-options-zh");
         Ok(())
     }
     #[test]
     fn recent_accounts_survive_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recent.dat");
-        let mut app = Cwarden::new();
+        let mut app = Bloodwarden::new();
         app.recent = recent::Recent::open(path.clone());
         app.server = 4;
         app.local.path = dir.path().join("Personal.kdbx");
@@ -1239,10 +1243,10 @@ mod tests {
         assert_eq!(restart.app.email, "sample@example.test");
         assert_eq!(restart.app.address(), "https://vault.example.test");
         restart.get(Role::Button, "重新登入");
-        snapshot(&restart, "startup-locked");
+        restart.assert_scene("startup-locked");
         restart.click(Role::Button, "切換帳戶");
         restart.frame();
-        snapshot(&restart, "startup-picker");
+        restart.assert_scene("startup-picker");
         restart.click(
             Role::Button,
             format!("Personal.kdbx · {}", dir.path().display()).as_str(),
@@ -1252,7 +1256,7 @@ mod tests {
         restart.click(Role::Button, "更多解鎖選項");
         restart.frame();
         restart.get(Role::Button, "金鑰檔（選填）");
-        let mut explicit = Cwarden::new();
+        let mut explicit = Bloodwarden::new();
         explicit.recent = recent::Recent::open(path.clone());
         explicit.restore_destination(Some(dir.path().join("Other.kdbx")));
         assert_eq!(explicit.local.label(), "Other.kdbx");
@@ -1262,16 +1266,16 @@ mod tests {
         h.app.password = "previous".into();
         h.app.code = "123".into();
         h.frame();
-        snapshot(&h, "source-picker");
+        h.assert_scene("source-picker");
         h.click(Role::Button, "sample@example.test · vault.example.test");
         h.frame();
         assert_eq!(h.app.email, "sample@example.test");
         assert_eq!(h.app.address(), "https://vault.example.test");
         assert!(h.app.password.is_empty() && h.app.code.is_empty());
-        snapshot(&h, "recent-accounts");
+        h.assert_scene("recent-accounts");
         h.resize(960, 640);
         h.frame();
-        snapshot(&h, "recent-compact");
+        h.assert_scene("recent-compact");
         assert!(h.app.locked);
         h.app.sign_out_current();
         h.app.recent = recent::Recent::open(path);
@@ -1292,10 +1296,50 @@ mod tests {
     fn sign_in() {
         let mut h = screen(false);
         h.frame();
-        snapshot(&h, "signin");
+        h.assert_scene("signin");
         h.get(Role::Button, "登入");
         h.resize(960, 640);
         h.get(Role::Button, "登入");
+    }
+    #[test]
+    fn local_editor_uses_the_drop_target_and_matching_native_dialog() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut h = screen(true);
+        h.app.server = 4;
+        h.app.local = local::Form {
+            path: dir.path().join("Attachments.kdbx"),
+            create: true,
+            write: true,
+            ..Default::default()
+        };
+        let (store, vault) = h.app.local.clone().open(Zeroizing::new("fixture".into()))?;
+        h.app.connection = Some(Connection {
+            session: Arc::new(Backend::Local(store)),
+            vault: Arc::new(vault),
+            sync: Default::default(),
+        });
+        h.resize(960, 640);
+        h.shortcut(Shortcut::command('n'));
+        h.frame();
+        h.assert_edit_footer();
+        let first = dir.path().join("First.txt");
+        let replacement = dir.path().join("Second.txt");
+        std::fs::write(&first, "first")?;
+        std::fs::write(&replacement, "second")?;
+        h.drop_on("新增附件", first);
+        h.frame();
+        assert_eq!(h.app.browser.draft.as_ref().unwrap().staged_files.len(), 1);
+        h.click(Role::Button, "附件操作");
+        h.frame();
+        let (dialog, _) = h.click(Role::MenuItem, "替換附件").file_dialog.unwrap();
+        h.choose(dialog, replacement);
+        h.frame();
+        let rows = &h.app.browser.draft.as_ref().unwrap().staged_files;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Second.txt");
+        h.click(Role::Button, "取消");
+        assert!(h.app.browser.draft.is_none());
+        Ok(())
     }
     #[test]
     fn keepass_open_edit_lock() {
@@ -1308,7 +1352,7 @@ mod tests {
         h.app.confirm = h.app.password.clone();
         h.frame();
         h.click(Role::Button, "建立 KeePass 保險庫");
-        let wait = |h: &mut Harness<Cwarden>| {
+        let wait = |h: &mut Harness<Bloodwarden>| {
             for _ in 0..180 {
                 h.frame();
                 if h.app.pending.is_none() {
@@ -1334,7 +1378,7 @@ mod tests {
         palette_window(&mut h);
         h.frame();
         assert!(h.app.palette.is_some());
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "Example");
         primary(&mut h);
@@ -1349,7 +1393,7 @@ mod tests {
         assert!(h.app.connection.is_none() && !h.app.local.create);
         h.resize(960, 640);
         h.frame();
-        snapshot(&h, "locked-keepass");
+        h.assert_scene("locked-keepass");
         h.app.password = "test fixture".into();
         h.frame();
         h.click(Role::Button, "開啟 KeePass");
@@ -1371,7 +1415,7 @@ mod tests {
         for scale in [1., 1.25, 1.5, 2.] {
             let mut h = Harness::with(
                 Setup::new().size(1190, 800).scale(scale).theme(theme(true)),
-                Cwarden::new(),
+                Bloodwarden::new(),
             );
             h.app.connection = Some(Connection {
                 session: session.clone(),
@@ -1381,15 +1425,7 @@ mod tests {
             for collapsed in [false, true] {
                 h.app.collapsed = collapsed;
                 h.frame();
-                let img = h.snapshot();
-                let w = img.width as usize;
-                let bottom = &img.pixels[img.pixels.len() - w..];
-                assert_ne!(bottom[w / 2], img.pixels[img.pixels.len() - w * 3 + w / 2]);
-                assert!(
-                    bottom[32..w - 32].iter().all(|p| *p == bottom[32]),
-                    "scale {scale}, collapsed {collapsed}"
-                );
-                assert_eq!(bottom[0], bottom[w - 1]);
+                h.assert_window_frame(frame::RADIUS);
             }
         }
         Ok(())
@@ -1416,14 +1452,14 @@ mod tests {
         });
         let original = std::fs::read(&path)?;
         h.frame();
-        let run = |h: &mut Harness<Cwarden>, query: &str| {
+        let run = |h: &mut Harness<Bloodwarden>, query: &str| {
             h.shortcut(Shortcut::command('k'));
             palette_window(h);
             h.frame();
             h.frame();
             h.type_text(query);
             h.frame();
-            h.key(cpui::Key::Enter);
+            h.key(crate::blood::Key::Enter);
             h.frame();
             assert!(!h.app.floating());
             primary(h);
@@ -1527,14 +1563,14 @@ mod tests {
         h.frame();
         h.type_text("重複登入項目");
         h.frame();
-        h.key(cpui::Key::Enter);
+        h.key(crate::blood::Key::Enter);
         h.frame();
         h.frame();
         primary(&mut h);
         assert!(h.app.browser.audit == Filter::Duplicate);
         assert!(h.app.browser.search.is_empty());
         h.get(Role::Button, "查看重複項目");
-        snapshot(&h, "health");
+        h.assert_scene("health");
         let selected = h.app.browser.selected;
         h.click(Role::Button, "查看重複項目");
         h.frame();
@@ -1542,7 +1578,7 @@ mod tests {
         assert_eq!(h.app.browser.selected, selected);
         h.resize(960, 640);
         h.frame();
-        snapshot(&h, "health-compact");
+        h.assert_scene("health-compact");
         let src = &mut Arc::get_mut(&mut h.app.connection.as_mut().unwrap().vault)
             .unwrap()
             .items[0];
@@ -1558,52 +1594,37 @@ mod tests {
             src.has_passkey = true;
         }
         h.frame();
-        let merge_btn = h
-            .all(Role::Button)
-            .into_iter()
-            .find(|b| b.name() == Some("合併欄位"))
-            .unwrap();
-        h.click_at(merge_btn.center());
+        h.click(Role::Button, "合併欄位");
         h.frame();
         h.get(Role::Button, "儲存合併");
         h.click(Role::CheckBox, "附件");
         h.click(Role::CheckBox, "通行金鑰");
         h.click(Role::CheckBox, "密碼歷程");
         h.frame();
-        snapshot(&h, "merge");
+        h.assert_scene("merge");
         h.click(Role::Button, "取消");
         h.frame();
-        let rotate_btn = h
-            .all(Role::Button)
-            .into_iter()
-            .find(|b| b.name() == Some("引導更換密碼"))
-            .unwrap();
-        h.click_at(rotate_btn.center());
+        h.click(Role::Button, "引導更換密碼");
         h.frame();
         h.get(Role::Button, "更新保險庫");
-        snapshot(&h, "rotate");
+        h.assert_scene("rotate");
         h.click(Role::Button, "取消");
         h.frame();
-        let copies_btn = h
-            .all(Role::Button)
-            .into_iter()
-            .find(|b| b.name() == Some("保留此筆並清理副本"))
-            .unwrap();
-        h.click_at(copies_btn.center());
+        h.click(Role::Button, "保留此筆並清理副本");
         h.frame();
         h.click(Role::CheckBox, "Contoso");
         h.frame();
         assert!(
             matches!(&h.app.browser.review,Some(review::Review::Copies(_,choices)) if choices.len()==1 && choices[0].1)
         );
-        snapshot(&h, "health-review");
+        h.assert_scene("health-review");
         h.click(Role::Button, "取消");
         h.frame();
         h.click(Role::Button, "檢查密碼洩漏");
         h.frame();
         h.get(Role::Button, "開始檢查");
-        snapshot(&h, "health-consent");
-        h.key(cpui::Key::Escape);
+        h.assert_scene("health-consent");
+        h.key(crate::blood::Key::Escape);
         h.frame();
         assert!(h.app.browser.review.is_none() && h.app.browser.scan.progress().is_none());
         h.click(Role::Button, "顯示全部結果");
@@ -1629,15 +1650,15 @@ mod tests {
         h.frame();
         h.frame();
         h.get(Role::Button, "設定指南");
-        snapshot(&h, "health-2fa");
+        h.assert_scene("health-2fa");
         h.app.browser.show_audit(Filter::Breached, None);
         h.frame();
         h.frame();
-        snapshot(&h, "health-exposed");
+        h.assert_scene("health-exposed");
         h.app.browser.show_audit(Filter::All, None);
         h.frame();
         h.frame();
-        snapshot(&h, "health-all");
+        h.assert_scene("health-all");
         h.app.lock();
         assert!(h.app.connection.is_none());
         assert!(h.app.browser.scan.progress().is_none());
@@ -1688,12 +1709,7 @@ mod tests {
         h.frame();
         assert!(h.app.browser.page == Page::Audit);
         h.get(Role::Button, "檢查密碼洩漏");
-        let open_btn = h
-            .all(Role::Button)
-            .into_iter()
-            .find(|b| b.name() == Some("開啟項目"))
-            .unwrap();
-        h.click_at(open_btn.center());
+        h.click(Role::Button, "開啟項目");
         h.frame();
         assert!(h.app.browser.page == Page::All);
         assert!(h.app.browser.selected.is_some());
@@ -1712,7 +1728,7 @@ mod tests {
         };
         h.app.password = "browser-test".into();
         h.app.confirm = h.app.password.clone();
-        let wait = |h: &mut Harness<Cwarden>| {
+        let wait = |h: &mut Harness<Bloodwarden>| {
             for _ in 0..300 {
                 h.frame();
                 if h.app.pending.is_none() {
@@ -1738,7 +1754,7 @@ mod tests {
             h.app.bridge.request = Some(req);
             h.frame();
             h.frame();
-            snapshot(&h, screen);
+            h.assert_scene(screen);
             h.click(Role::Button, button);
             wait(&mut h);
             let vault = &h.app.connection.as_ref().unwrap().vault;
@@ -1765,8 +1781,8 @@ mod tests {
         let selected = h.app.browser.selected;
         h.frame();
         h.frame();
-        snapshot(&h, "autofill");
-        h.key(cpui::Key::Enter);
+        h.assert_scene("autofill");
+        h.key(crate::blood::Key::Enter);
         h.frame();
         assert!(h.app.palette.is_none());
         assert_eq!(h.app.browser.selected, selected);
@@ -1834,14 +1850,18 @@ mod tests {
                 ..Default::default()
             })
         };
-        let wait = |h: &mut Harness<Cwarden>| {
+        let wait = |h: &mut Harness<Bloodwarden>| {
             for _ in 0..300 {
                 h.frame();
-                if h.app.pending.is_none() && h.app.watch.probe.is_none() {
+                if h.app.pending.is_none() && h.app.watch.probe.is_none() && !h.app.watch.checking {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
+            assert!(
+                h.app.pending.is_none() && !h.app.watch.checking,
+                "vault operation timed out"
+            );
             assert!(h.app.error.is_empty(), "{}", h.app.error);
             h.frame();
         };
@@ -1863,8 +1883,9 @@ mod tests {
         wait(&mut h);
         assert_eq!(h.app.email, "Work.kdbx");
         assert!(h.app.browser.search.is_empty());
-        let status =
-            |app: &Cwarden| serde_json::from_str::<serde_json::Value>(&app.status(true)).unwrap();
+        let status = |app: &Bloodwarden| {
+            serde_json::from_str::<serde_json::Value>(&app.status(true)).unwrap()
+        };
         assert_eq!(status(&h.app)["unlocked_tabs"], 2);
         let original = h.app.last;
         h.app.last = Instant::now() - h.app.desktop.time.idle();
@@ -1887,17 +1908,18 @@ mod tests {
         h.frame();
         h.type_text("has:attachment");
         h.frame();
-        h.key(cpui::Key::Down);
+        h.key(crate::blood::Key::Down);
         h.frame();
-        h.key(cpui::Key::Enter);
+        h.key(crate::blood::Key::Enter);
         h.frame();
         assert_eq!(h.app.email, "Personal.kdbx");
         primary(&mut h);
         h.app.browser.search = "Exam".into();
         h.app.switch(1);
-        h.frame();
+        // A restored local tab remains read-only until the background file check finishes.
+        wait(&mut h);
         assert_eq!(h.app.email, "Work.kdbx");
-        snapshot(&h, "attachments");
+        h.assert_scene("attachments");
         h.resize(1190, 1000);
         h.frame();
         h.click(Role::Button, "編輯");
@@ -1928,7 +1950,7 @@ mod tests {
         h.frame();
         h.resize(960, 640);
         h.frame();
-        snapshot(&h, "compact-files");
+        h.assert_scene("compact-files");
         h.resize(1190, 800);
         h.frame();
         h.click(Role::Button, "重新命名附件");
@@ -1965,9 +1987,9 @@ mod tests {
         }
         assert!(h.app.tabs[0].watch.stale);
         h.frame();
-        h.click_at((103., 772.));
+        h.click_row("Work.kdbx", false);
         h.frame();
-        snapshot(&h, "account-switcher");
+        h.assert_scene("account-switcher");
         h.click(Role::Button, "● Personal.kdbx");
         wait(&mut h);
         assert!(
@@ -2000,7 +2022,7 @@ mod tests {
         wait(&mut h);
         assert!(h.app.watch.stale);
         assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "draft");
-        snapshot(&h, "external");
+        h.assert_scene("external");
         h.app.switch(1);
         assert_eq!(h.app.index, 0);
         h.click(Role::Button, "保留草稿並同步");
@@ -2063,7 +2085,7 @@ mod tests {
         h.frame();
         h.frame();
         h.get(Role::Button, "開啟 KeePass");
-        snapshot(&h, "keepass");
+        h.assert_scene("keepass");
         h.app.local.create = true;
         h.frame();
         h.get(Role::Button, "建立 KeePass 保險庫");
@@ -2160,20 +2182,18 @@ mod tests {
         }
         assert!(h.app.connection.is_some(), "{}", h.app.error);
         h.frame();
-        snapshot(&h, "vault");
+        h.assert_scene("vault");
         h.click(Role::Button, "新增項目");
         h.frame();
-        snapshot(&h, "new-menu");
+        h.assert_scene("new-menu");
         h.click(Role::MenuItem, "新增安全筆記");
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().kind, 2);
-        snapshot(&h, "add-note");
+        h.assert_scene("add-note");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Receipt.txt");
         std::fs::write(&path, "Test").unwrap();
-        h.hover(Role::Button, "新增附件");
-        h.ctx.input.dropped.push(path.clone());
-        h.frame();
+        h.drop_on("新增附件", path.clone());
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().staged_files.len(), 1);
         h.click(Role::Button, "附件操作");
@@ -2186,7 +2206,7 @@ mod tests {
             h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
             "Receipt.txt"
         );
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.frame();
         assert_eq!(
             h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
@@ -2197,17 +2217,16 @@ mod tests {
         let dialog = h.click(Role::MenuItem, "替換附件").file_dialog.unwrap();
         let replacement = dir.path().join("Invoice.txt");
         std::fs::write(&replacement, "Changed").unwrap();
-        h.ctx.input.file_dialog = Some((dialog.0, vec![replacement]));
+        h.choose(dialog.0, replacement);
         h.frame();
-        h.frame();
-        snapshot(&h, "add-attachment");
+        h.assert_scene("add-attachment");
         assert_eq!(
             h.app.browser.draft.as_ref().unwrap().staged_files[0].name,
             "Invoice.txt"
         );
         h.click(Role::Button, "附件操作");
         h.frame();
-        snapshot(&h, "attachment-menu");
+        h.assert_scene("attachment-menu");
         h.click(Role::MenuItem, "移除附件");
         h.frame();
         assert!(
@@ -2265,47 +2284,47 @@ mod tests {
                 .fields
                 .is_empty()
         );
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.frame();
         h.secondary_click(Role::Link, "登入資料");
         h.frame();
-        snapshot(&h, "sidebar-menu");
+        h.assert_scene("sidebar-menu");
         h.click(Role::MenuItem, "在此搜尋");
         h.frame();
         assert!(matches!(h.app.browser.page, Page::Kind(1)));
         h.click(Role::Link, "所有項目");
         h.frame();
-        h.click_at((100., 770.));
+        h.click_row("usagi@chiikawarden.test", false);
         h.frame();
-        snapshot(&h, "account-menu");
+        h.assert_scene("account-menu");
         h.click(Role::MenuItem, "匯入保險庫");
         h.frame();
         assert!(matches!(
             h.app.browser.cloud.as_deref().map(|p| &p.0),
             Some(cloud_ui::Screen::Import)
         ));
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.frame();
-        h.click_at((100., 770.));
+        h.click_row("usagi@chiikawarden.test", false);
         h.frame();
         h.click(Role::MenuItem, "組織與集合");
         h.frame();
-        snapshot(&h, "organizations");
+        h.assert_scene("organizations");
         h.click(Role::Button, "邀請成員");
         h.frame();
-        snapshot(&h, "invite");
-        h.key(cpui::Key::Escape);
+        h.assert_scene("invite");
+        h.key(crate::blood::Key::Escape);
         h.frame();
-        h.click_at((100., 770.));
+        h.click_row("usagi@chiikawarden.test", false);
         h.frame();
         h.click(Role::MenuItem, "登出…");
         h.frame();
         h.click(Role::Button, "取消");
         h.frame();
         assert!(h.app.connection.is_some());
-        h.secondary_click_at((347., 161.));
+        h.click_row("Cloudflare", true);
         h.frame();
-        snapshot(&h, "item-menu");
+        h.assert_scene("item-menu");
         for (action, screen) in [
             ("匯出 Bitwarden JSON", "export-json"),
             ("匯出 CSV", "export-csv"),
@@ -2317,12 +2336,12 @@ mod tests {
             h.frame();
             assert!(h.app.browser.cloud.is_some());
             if screen != "send-preview" {
-                snapshot(&h, screen);
+                h.assert_scene(screen);
             }
-            h.key(cpui::Key::Escape);
+            h.key(crate::blood::Key::Escape);
             h.frame();
             assert!(h.app.browser.cloud.is_none());
-            h.secondary_click_at((347., 161.));
+            h.click_row("Cloudflare", true);
             h.frame();
         }
         h.click(Role::MenuItem, "建立副本");
@@ -2336,7 +2355,7 @@ mod tests {
         );
         h.click(Role::Button, "取消");
         h.frame();
-        let result = h.click_at((500., 24.));
+        let result = h.click_row("搜尋項目或執行命令", false);
         assert!(
             result
                 .open_windows
@@ -2348,7 +2367,7 @@ mod tests {
         palette_window(&mut h);
         h.frame();
         assert!(h.app.palette.is_some());
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.frame();
         assert!(h.app.palette.is_none());
         primary(&mut h);
@@ -2363,10 +2382,10 @@ mod tests {
         h.frame();
         h.frame();
         assert!(h.app.palette.is_some());
-        snapshot(&h, "palette");
+        h.assert_scene("palette");
         h.type_text("ghb");
         h.frame();
-        h.key(cpui::Key::Enter);
+        h.key(crate::blood::Key::Enter);
         h.frame();
         assert!(h.app.palette.is_none());
         assert_eq!(
@@ -2386,7 +2405,7 @@ mod tests {
         assert!(h.app.locked && h.app.connection.is_none());
         assert_eq!(h.app.email, "usagi@chiikawarden.test");
         h.get(Role::Button, "重新登入");
-        snapshot(&h, "last-tab");
+        h.assert_scene("last-tab");
         h.click(Role::Button, "更多解鎖選項");
         h.frame();
         h.get(Role::Button, "重新登入");
@@ -2409,8 +2428,8 @@ mod tests {
         h.frame();
         h.frame();
         h.get(Role::Button, "以 Windows Hello 確認並新增登入項目");
-        snapshot(&h, "passkey");
-        h.key(cpui::Key::Escape);
+        h.assert_scene("passkey");
+        h.key(crate::blood::Key::Escape);
         h.frame();
         assert!(h.app.bridge.request.is_none());
         assert!(h.app.signing.is_none());
@@ -2422,13 +2441,10 @@ mod tests {
                 .iter()
                 .any(|(id, _)| *id == settings::window())
         );
-        h.ctx.set_windows(
-            settings::window(),
-            &[cpui::Window::MAIN, settings::window()],
-        );
+        h.show(settings::window());
         h.resize(820, 640);
         h.frame();
-        snapshot(&h, "settings");
+        h.assert_scene("settings");
         for &(label, pane) in &[
             ("帳戶", settings::Pane::Accounts),
             ("安全性", settings::Pane::Security),
@@ -2445,11 +2461,11 @@ mod tests {
             if pane == settings::Pane::Developer {
                 h.click(Role::Switch, "顯示 Secrets");
                 h.frame();
-                snapshot(&h, "developer");
+                h.assert_scene("developer");
                 h.click(Role::Link, "Secrets");
                 h.frame();
                 assert_eq!(h.app.settings_tab, settings::Pane::Secrets);
-                snapshot(&h, "secrets");
+                h.assert_scene("secrets");
                 h.click(Role::Button, "自動偵測工具");
                 h.frame();
                 h.get(Role::Button, "收起");
@@ -2457,7 +2473,7 @@ mod tests {
                 h.frame();
                 h.click(Role::Button, "新增工具");
                 h.frame();
-                snapshot(&h, "secrets-editor");
+                h.assert_scene("secrets-editor");
                 h.click(Role::Link, "開發者");
                 h.frame();
                 h.click(Role::Switch, "顯示 Secrets");
@@ -2466,9 +2482,9 @@ mod tests {
             }
         }
         h.frame();
-        snapshot(&h, "integrations");
-        h.key(cpui::Key::Escape);
-        h.ctx.set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN]);
+        h.assert_scene("integrations");
+        h.key(crate::blood::Key::Escape);
+        h.show(crate::blood::Window::MAIN);
         h.resize(1190, 800);
         assert_eq!(h.app.browser.selected, selected);
         h.frame();
@@ -2481,7 +2497,7 @@ mod tests {
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().name, "GitHub");
         let edited_id = h.app.browser.draft.as_ref().unwrap().id;
-        snapshot(&h, "edit");
+        h.assert_scene("edit");
         h.resize(1190, 1060);
         h.frame();
         h.click(Role::Button, "新增網站");
@@ -2503,13 +2519,8 @@ mod tests {
             .push(item_fields::Field::new("Team", "Engineering", 0));
         rows.fields.push(item_fields::Field::new("PIN", "1234", 1));
         h.frame();
-        snapshot(&h, "editor-fields");
-        let first = h
-            .all(Role::Button)
-            .into_iter()
-            .find(|b| b.name() == Some("欄位操作"))
-            .unwrap();
-        h.click_at(first.center());
+        h.assert_scene("editor-fields");
+        h.click(Role::Button, "欄位操作");
         h.frame();
         h.click(Role::MenuItem, "下移");
         h.frame();
@@ -2546,17 +2557,14 @@ mod tests {
             1
         );
         let dialog = h.click(Role::Button, "新增附件").file_dialog.unwrap();
-        h.ctx.input.file_dialog = Some((dialog.0, vec![path]));
-        h.frame();
+        h.choose(dialog.0, path);
         h.frame();
         assert_eq!(h.app.browser.draft.as_ref().unwrap().staged_files.len(), 1);
-        snapshot(&h, "edit-attachment");
+        h.assert_scene("edit-attachment");
         h.resize(960, 640);
         h.frame();
-        let save = h.get(Role::Button, "儲存").center();
-        let lock = h.get(Role::Button, "鎖定全部  Ctrl+L").center();
-        assert!(save.1 > 590. && lock.1 > 590. && lock.0 - save.0 > 65.);
-        snapshot(&h, "edit-compact");
+        h.assert_edit_footer();
+        h.assert_scene("edit-compact");
         h.resize(1190, 800);
         h.frame();
         h.click(Role::Button, "取消");
@@ -2573,12 +2581,12 @@ mod tests {
                 .attachments
                 .is_empty()
         );
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.resize(960, 640);
-        snapshot(&h, "compact");
+        h.assert_scene("compact");
         h.resize(1190, 920);
         h.frame();
-        h.drag_at((229., 395.), (285., 395.));
+        h.drag_split(56.);
         h.frame();
         assert!(h.app.desktop.sidebar_width.is_some_and(|w| w > 255));
         let v = Arc::get_mut(&mut h.app.connection.as_mut().unwrap().vault).unwrap();
@@ -2590,14 +2598,14 @@ mod tests {
         ];
         h.frame();
         h.frame();
-        snapshot(&h, "folder-tree");
+        h.assert_scene("folder-tree");
         h.secondary_click(Role::TreeItem, "Git");
         h.frame();
-        snapshot(&h, "folder-menu");
+        h.assert_scene("folder-menu");
         h.click(Role::MenuItem, "新增子資料夾");
         h.frame();
         assert!(h.app.browser.folder.is_some());
-        h.key(cpui::Key::Escape);
+        h.key(crate::blood::Key::Escape);
         h.frame();
         h.click(Role::TreeItem, "Git");
         h.frame();
@@ -2614,3 +2622,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/fixtures/ui_cases.rs"]
+mod ui_cases;

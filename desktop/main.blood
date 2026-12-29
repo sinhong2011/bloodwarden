@@ -1,0 +1,199 @@
+namespace bloodwarden
+
+fn signal(kind: u64, id: u64, value: u64) needs { Vault } {
+    let empty: Vec<u8> = []
+    Vault.event(kind, id, value, empty.view_of())
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { Vault } {
+    match move msg {
+        .Click(id) => signal(1, id, 0)
+        .Menu(id) => signal(2, id, 0)
+        .Slide(id, value) => signal(5, id, std.f32.round(value).to_u64())
+        .Drag(id, ev) => {
+            if ev.kind is .Start { s.drag_x = ev.x }
+            let diff = ev.x - s.drag_x
+            if !(ev.kind is .Cancel) && std.f32.abs(diff) >= 0.5 {
+                s.drag_x = ev.x
+                signal(6, id, offset(diff))
+            }
+        }
+        .Edit(id, row, change) => edit(mut s, id, row, move change)
+        .Break(id, row) => {
+            if s.editors.find_index(|e| e.id == id) is .Some(i) && row < s.editors[i].lines.len() && !s.editors[i].lines[row].read_only {
+                s.request = insert_rows(mut s.editors[i], row, "\n")
+                send_text(3, id, 0, s.editors[i].value())
+            }
+        }
+        .Join(id, row) => {
+            if s.editors.find_index(|e| e.id == id) is .Some(i) && row < s.editors[i].lines.len() && !s.editors[i].lines[row].read_only {
+                s.request = join_rows(mut s.editors[i], row)
+                send_text(3, id, 0, s.editors[i].value())
+            }
+        }
+        .MoveLine(id, from, to) => {
+            if s.editors.find_index(|e| e.id == id) is .Some(i) {
+                s.request = move_line(mut s.editors[i],from,to)
+            }
+        }
+        .Ignore => {}
+    }
+    move cmds
+}
+
+fn owner(s: State, key: ui.Id) -> u64 {
+    if key.is_none() { return 0 }
+    for n in s.items {
+        if n.path == key || control(n) == key { return n.id }
+        if n.kind == NOTES {
+            for i in 1..s.editors[n.editor].lines.len() {
+                if n.path.child("${i}") == key { return n.id }
+            }
+        }
+    }
+    0
+}
+
+fn observe(mut s: State, mut scene: ui.Scene<Msg>, layout: bool) needs { Vault, ui.WindowHost } {
+    let next = owner(s, scene.focused())
+    if next != s.focus {
+        if s.focus != 0 { signal(9,s.focus,0) }
+        s.focus = next
+        signal(10,next,0)
+        scene.invalidate()
+    }
+    let hover = owner(s, scene.hovered())
+    if s.hover != hover {
+        if s.hover != 0 { signal(4,s.hover,0) }
+        s.hover = hover
+        if hover != 0 { signal(4,hover,1) }
+        s.hover_at = ui.WindowHost.now_ns()
+        if s.tip_visible { s.tip_visible = false; scene.invalidate() }
+    }
+    if !layout { return }
+    for n in s.items {
+        if scene.rect_of(n.path) is .Some(r) {
+            Vault.bounds(n.id,offset(r.x),offset(r.y),std.f32.round(r.w).to_u64(),std.f32.round(r.h).to_u64())
+        }
+        if n.kind == SCROLL {
+            let y = std.f32.round(scene.scroll_of(n.path)).to_u64()
+            if y != (s.scrolls.get(n.id) ?? 0) {
+                s.scrolls.insert(n.id,y)
+                signal(12,n.id,y)
+            }
+        }
+    }
+}
+
+fn delayed_tip(mut s: State, mut scene: ui.Scene<Msg>) needs { ui.WindowHost } {
+    if s.hover == 0 || s.tip_visible || ui.WindowHost.now_ns() < s.hover_at + 450000000 { return }
+    for n in s.items {
+        if n.id == s.hover && !n.tip.is_empty() {
+            s.tip_x = std.f32.max(4.0, std.f32.min(scene.eph.pointer_x + 10.0, scene.slab.v.vw - 248.0))
+            s.tip_y = if scene.eph.pointer_y + 60.0 < scene.slab.v.vh { scene.eph.pointer_y + 18.0 }
+                else { std.f32.max(4.0, scene.eph.pointer_y - 48.0) }
+            s.tip_visible = true
+            scene.invalidate()
+            break
+        }
+    }
+}
+
+/// Only request focus and scrolling after the new control is mounted, then
+/// repaint before presenting so there is no flash at the old position.
+fn restore(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> bool needs { Vault } {
+    let repaint = false
+    if !s.request.is_none() {
+        let id = s.request
+        s.request = ui.Id.none()
+        if scene.focused() != id {
+            scene.input_with(mut s, .Focus { id }, draw,
+                |mut state, move msg, move cmds| on(mut state, move msg, move cmds))
+            repaint = true
+        }
+        if reveal_note_line(s,mut scene,id) { repaint = true }
+    }
+    if changed {
+        for n in s.items {
+            if n.kind == SCROLL && n.scroll > 0 && scene.scroll_range_of(n.path) is .Some(range) {
+                let target = std.f32.min((n.scroll - 1).to_f32(),range.most)
+                let dy = target - scene.scroll_of(n.path)
+                if std.f32.abs(dy) > 0.5 {
+                    let _ = scene.eph.scroll_by(n.path,dy,range.most,scene.now_ns)
+                    repaint = true
+                }
+            }
+        }
+    }
+    repaint
+}
+
+/// Process shortcuts on the same queue as edits. In particular a fast Enter
+/// cannot overtake the paste or IME commit immediately preceding it.
+fn composition(active: bool, ev: ui.engine.HostEvent) -> bool {
+    if ev.kind == ui.engine.EV_PREEDIT { return ev.mods != 0u32 }
+    if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_BLUR { return false }
+    active
+}
+
+pub fn main() -> u8 {
+    provide { Vault, ui.WindowHost } {
+        if Vault.init() == 0 { return 0u8 }
+        defer Vault.shutdown()
+        let s = State { dark: Vault.get(0,22) != 0 }
+        let win = ui.Window.open(1190.0,800.0,"Bloodwarden",if s.dark { .Dark } else { .Light },.Standard {})
+        if !win.is_open() { return 2u8 }
+        defer win.close()
+        register_icons(mut win)
+        s.logo = load_brand(mut win)
+        let scene = ui.Scene.open<Msg>(1024,1190.0,800.0)
+        let blank = ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64}
+        // The Windows host drains up to the requested capacity and returns
+        // immediately if further events remain. Each edit gets its own tick.
+        let composing = false
+        let events = std.buf.filled<ui.engine.HostEvent>(1,blank)
+        loop {
+            let dark = Vault.get(0,22)
+            if s.dark != (dark != 0) {
+                s.dark = dark != 0
+                let _ = win.set_theme(if s.dark { .Dark } else { .Light })
+            }
+            let w = std.f32.round(scene.slab.v.vw).to_u64()
+            let h = std.f32.round(scene.slab.v.vh).to_u64()
+            let status = Vault.tick(w,h,dark)
+            if status == 2 { break }
+            let changed = status == 1
+            if changed {
+                refresh(mut s)
+                scene.invalidate()
+                // Switching surfaces clears the old scene and requests another tick.
+                if s.items.is_empty() { continue }
+            }
+            delayed_tip(mut s,mut scene)
+            let kind = scene.step_host_with(s,mut win,draw)
+            if restore(mut s,mut scene,changed) {
+                scene.invalidate()
+                kind = scene.step_host_with(s,mut win,draw)
+            }
+            if !(kind is .Idle) { let _ = win.present(mut scene,kind,scene.wants_frame()) }
+            observe(mut s,mut scene,!(kind is .Idle))
+            events[0] = blank
+            let keep = {
+                let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,1)
+                win.poll_inputs_with(32,mut into,mut scene,mut s,ui.OutlineText {},draw,
+                    |mut state, move msg, move cmds| on(mut state,move msg,move cmds))
+            }
+            if !keep { break }
+            sync_caret(mut s,mut scene)
+            let ev = events[0]
+            composing = composition(composing, ev)
+            if !composing && ev.kind == ui.engine.EV_KEY && ev.a > 0 {
+                signal(13, ev.a.to_u64(), ev.mods.to_u64())
+            }
+            if ev.kind == ui.engine.EV_SCROLL { signal(8,0,offset(ev.b.to_f32() / 16.0)) }
+        }
+        clear_descriptors(mut s.items)
+        clear_editors(mut s.editors)
+        0u8
+    }
+}

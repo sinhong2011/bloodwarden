@@ -91,7 +91,7 @@ impl Window {
         let len = unsafe { GetWindowTextW(self.root as HWND, buf.as_mut_ptr(), 512) };
         String::from_utf16_lossy(&buf[..len as usize]).to_lowercase()
     }
-    // Refuse to steal focus if the user has already switched away from Cwarden.
+    // Refuse to steal focus if the user has already switched away from Bloodwarden.
     pub fn restore(&self) -> bool {
         let root = self.root as HWND;
         unsafe {

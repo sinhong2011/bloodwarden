@@ -55,6 +55,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Entry>> {
                 && s.len() <= 32768
                 && !s.starts_with("triwarden://vault/")
                 && !s.starts_with("cwarden://vault/")
+                && !s.starts_with("bloodwarden://vault/")
         });
         let selected = value.is_some()
             && ![

@@ -1,6 +1,6 @@
 use super::*;
+use crate::blood::IconName as I;
 use crate::{lang::tr, view::kind_icon};
-use cpui::IconName as I;
 use std::collections::BTreeMap;
 
 pub(crate) enum Nav {
@@ -12,7 +12,7 @@ pub(crate) enum Nav {
     Settings,
     Cloud(cloud_ui::Screen),
 }
-impl Cwarden {
+impl Bloodwarden {
     pub fn sidebar_limit(w: f32) -> f32 {
         (w - 732.).clamp(200., 420.)
     }
@@ -75,14 +75,19 @@ fn kinds(ui: &mut Ui<'_>, local: bool) -> Option<u8> {
 }
 impl Browser {
     pub(crate) fn navigate(&mut self, page: Page) {
+        self.navigate_to(page, None);
+    }
+    pub(crate) fn navigate_to(&mut self, page: Page, selected: Option<Uuid>) {
         self.page = page;
         self.audit = health::Filter::All;
         self.audit_show_all_reuse = false;
         self.codes_filter = codes_view::Filter::All;
         self.reveal_selection = true;
         self.search.clear();
-        self.select(None);
-        self.generator.value.zeroize();
+        self.select(selected);
+        if self.page != Page::Generator {
+            self.generator.value.zeroize();
+        }
     }
     pub(crate) fn create_kind(&mut self, kind: u8) {
         if matches!(self.page,Page::Kind(k) if k!=kind) {
@@ -98,6 +103,7 @@ impl Browser {
         let trigger = ui.with_theme(t.with_radius(18), |ui| {
             ui.button(tr("新增項目"))
                 .icon(I::Plus)
+                .primary()
                 .icon_only()
                 .tooltip(tr("新增項目  Ctrl+N"))
                 .response()
@@ -232,7 +238,7 @@ impl<'a> Folders<'a> {
     }
     fn render(
         &self,
-        tree: &mut cpui::TreeUi<'_, '_, Page>,
+        tree: &mut crate::blood::TreeUi<'_, '_, Page>,
         v: &Vault,
         offline: bool,
         action: &mut Option<Nav>,
@@ -263,7 +269,7 @@ impl<'a> Folders<'a> {
 
 fn context(
     ui: &mut Ui<'_>,
-    r: &cpui::Response,
+    r: &crate::blood::Response,
     page: Page,
     v: &Vault,
     offline: bool,

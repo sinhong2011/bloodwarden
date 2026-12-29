@@ -1,7 +1,7 @@
 use super::*;
+use crate::blood::{FileDialog, IconName as I};
 use crate::lang::{localized, tr};
 use api::cloud::{Import, Operation};
-use cpui::{FileDialog, IconName as I};
 use std::path::PathBuf;
 
 pub enum Screen {
@@ -345,7 +345,7 @@ impl Panel {
                     });
                     for l in &v.cloud.links {
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.icon(if l.file { I::Paperclip } else { I::Link }).size(16);
+                            ui.icon(if l.file { I::Paperclip } else { I::Link }).square(16);
                             ui.column().w_fill().gap(4).children(|ui| {
                                 ui.text(&l.name).font_semibold().w_fill().truncate();
                                 ui.text(localized!("已讀取 {} 次 · {}", "{} accesses · {}", l.count, l.expires)).text_sm().muted();

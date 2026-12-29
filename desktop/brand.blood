@@ -1,0 +1,23 @@
+namespace bloodwarden
+
+/// Decode the app's embedded PNG once per window. Filter the 256px source
+/// before handing it to the renderer to keep the small title-bar icon smooth.
+fn load_brand(mut win: ui.Window) -> ui.ImageId needs { Vault, ui.WindowHost } {
+    let len = Vault.get(0,35)
+    if len == 0 || len > 1048576 { return ui.ImageId.none() }
+    let png = std.bytes.Bytes.zeroed(len)
+    let size = {
+        let out = png.slice_mut(0,len)
+        Vault.text(0,35,mut out)
+    }
+    if size != len { return ui.ImageId.none() }
+    let logo = try {
+        let source = image.png_decode(png.view_of(), image.Caps { max_pixels:1048576 }, .Libpng)?
+        image.resample(source,64u32,64u32,.Lanczos)?
+    } catch {
+        image.Error.Malformed => return ui.ImageId.none()
+        image.Error.Unsupported => return ui.ImageId.none()
+        image.Error.PixelLimit { .. } => return ui.ImageId.none()
+    }
+    win.upload_image(logo.pixels.view_of(),64,64)
+}

@@ -31,7 +31,7 @@ impl Context {
         }
     }
 }
-use cpui::{IconName as I, Key};
+use crate::blood::{IconName as I, Key};
 #[test]
 fn prefill_recognizes_origins_and_skips_filters() {
     for text in [
@@ -130,20 +130,16 @@ impl LoginPrefill {
         }
     }
 }
-pub fn window() -> cpui::Window {
-    cpui::Window::named("command-palette")
+pub fn window() -> crate::blood::Window {
+    crate::blood::Window::named("command-palette")
 }
-pub fn options(logo: Bitmap) -> Options {
+fn palette_height(rows: usize, filling: bool) -> i32 {
+    94 + if filling { 31 } else { 0 } + 37 * rows.clamp(1, 8) as i32
+}
+pub fn options() -> Options {
     Options::new(tr("命令面板"))
         .size(614, 382)
-        .centered()
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .skip_taskbar(true)
         .always_on_top(true)
-        .focused(true)
-        .icon(logo)
 }
 #[derive(Default)]
 pub struct Palette {
@@ -161,7 +157,7 @@ pub struct Palette {
     focused: bool,
     focus_requested: bool,
     shortcuts: bool,
-    query: String,
+    pub(crate) query: String,
     generated: Option<secret::Generated>,
     selected: usize,
 }
@@ -207,7 +203,7 @@ struct Row {
     target: Target,
     score: u32,
 }
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn tray_open(&self) -> bool {
         self.palette.as_ref().is_some_and(|p| p.anchor.is_some())
     }
@@ -226,7 +222,7 @@ impl Cwarden {
     }
     pub(crate) fn open_tray(
         &mut self,
-        app: &mut cpui::AppControl<'_>,
+        app: &mut crate::blood::AppControl<'_>,
         anchor: (i32, i32),
         foreground: Option<autotype::Window>,
     ) {
@@ -239,7 +235,7 @@ impl Cwarden {
         });
         app.open_window(
             window(),
-            options(self.logo.clone()).size(400, if self.locked { 178 } else { 320 }),
+            options().size(400, if self.locked { 178 } else { 320 }),
         );
     }
     pub fn floating(&self) -> bool {
@@ -265,7 +261,7 @@ impl Cwarden {
                 panel.focused = true;
                 let input = ui.input();
                 if input.pressed
-                    || !input.text.is_empty()
+                    || input.edited()
                     || !input.shortcuts.is_empty()
                     || !input.keys.is_empty()
                 {
@@ -299,7 +295,7 @@ impl Cwarden {
             self.dismiss_palette();
         } else if self.idle() {
             self.open_palette();
-            ui.open_window(window(), options(self.logo.clone()));
+            ui.open_window(window(), options());
         }
     }
     pub fn fill_context(&self) -> Option<Context> {
@@ -357,6 +353,12 @@ impl Cwarden {
                         .is_some_and(|c| self.bridge.choose(site, id, &c.vault))
             }
         }
+    }
+    #[cfg(feature = "ui-fixture")]
+    pub(crate) fn palette_fixture_options(&self) -> Options {
+        let panel = self.palette.as_ref().unwrap();
+        let count = self.options(&panel.query, panel).len();
+        options().size(614, palette_height(count, false))
     }
     fn options(&self, q: &str, panel: &Palette) -> Vec<Row> {
         let commands_only = !panel.fill_only && panel.context.is_none() && q.starts_with('>');
@@ -751,7 +753,7 @@ impl Cwarden {
                         .h(36)
                         .w_fill()
                         .children(|ui| {
-                            ui.icon(I::Search).size(16).text_color(t.muted_foreground);
+                            ui.icon(I::Search).square(16).text_color(t.muted_foreground);
                             ui.text_input(&mut state.query)
                                 .unframed()
                                 .placeholder(tr(if state.fill_only {"搜尋登入帳號"} else if self.locked || self.connection.is_none() || self.browser.editing() {"搜尋項目或輸入 > 查找命令"} else {"搜尋項目、#資料夾、@帳戶、type: 或 > 命令"}))
@@ -762,6 +764,7 @@ impl Cwarden {
                                 .response()
                         });
                     ui.separator();
+                    if tab { ui.focus(&search); }
                     if search.changed() {
                         state.selected = 0;
                     }
@@ -780,8 +783,7 @@ impl Cwarden {
                     let allow_save = allow_generate && !self.watch.stale && !self.watch.checking && self.connection.as_ref().is_some_and(|c| !c.session.offline());
                     state.refresh_secret(&self.browser.generator,allow_generate,reroll);
                     let rows = if expired || state.failed {vec![]}else{self.options(state.query.trim_start(),&state)};
-                    let height = (94 + if filling{31}else{0} + 37 * rows.len().clamp(1, 8)) as f32;
-                    state.resize(ui,614,height as i32);
+                    state.resize(ui, 614, palette_height(rows.len(), filling));
                     if down {
                         state.selected += 1;
                     }
@@ -819,7 +821,7 @@ impl Cwarden {
                             .bg(bg)
                             .hover(|s| s.bg(bg.mix(t.accent, 0.08)))
                             .children_with_response(|ui| {
-                                ui.icon(row.icon).size(16).text_color(if active {
+                                ui.icon(row.icon).square(16).text_color(if active {
                                     t.ring
                                 } else {
                                     t.muted_foreground
@@ -833,9 +835,7 @@ impl Cwarden {
                                     ui.text(&row.detail).muted().text_sm().truncate();
                                 }
                             });
-                        if hit.hovered() {
-                            ui.set_cursor(cpui::CursorIcon::Pointer);
-                        }
+
                         if hit.clicked() {
                             chosen = Some(row.target.clone());
                         }
@@ -945,7 +945,7 @@ impl Cwarden {
                 | Target::Resume
         ) {
             self.tab_list = false;
-            ui.open_window(cpui::Window::MAIN, Options::new("Cwarden"));
+            ui.open_window(crate::blood::Window::MAIN, Options::new("Bloodwarden"));
         }
         match target {
             Target::Developer => {
@@ -1022,11 +1022,7 @@ impl Cwarden {
             }
             Target::Audit(filter) => self.browser.show_audit(filter, None),
             Target::Settings => self.open_settings(ui),
-            Target::Page(page) => {
-                self.browser.page = page;
-                self.browser.search.clear();
-                self.browser.select(None);
-            }
+            Target::Page(page) => self.browser.navigate(page),
             Target::Shortcuts => {
                 state.shortcuts = true;
                 self.palette = Some(state);
@@ -1078,10 +1074,7 @@ impl Cwarden {
                 if self.index != index || self.connection.is_none() {
                     return;
                 }
-                self.browser.page = Page::All;
-                self.browser.search.clear();
-                self.browser.select(Some(id));
-                self.browser.reveal_selection = true;
+                self.browser.navigate_to(Page::All, Some(id));
                 if let Target::Run(_, _, command) = target
                     && let Some(c) = &self.connection
                     && !c.session.offline()
@@ -1109,11 +1102,6 @@ impl Cwarden {
             }
             Target::Language => {
                 lang::set(!lang::english());
-                ui.set_locale(if lang::english() {
-                    Locale::en()
-                } else {
-                    Locale::zh_tw()
-                });
                 if let Err(e) = self.desktop.persist() {
                     self.error = e.to_string();
                 }

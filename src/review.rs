@@ -232,7 +232,7 @@ impl Browser {
                     .button(tr("檢查密碼洩漏"))
                     .small()
                     .ghost()
-                    .icon(cpui::IconName::ShieldCheck)
+                    .icon(crate::blood::IconName::ShieldCheck)
                     .disabled(total == 0)
                     .clicked()
                 {

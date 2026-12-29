@@ -1,0 +1,65 @@
+namespace bloodwarden
+
+/// Builds the documentation images with the same DirectWrite layout and D3D12
+/// renderer as the interactive app. Only a separately compiled Rust fixture can
+/// return the synthetic-data token. No desktop or user window is ever captured.
+pub fn render_fixture() -> u8 needs { Vault, ui.WindowHost } {
+    let mode = Vault.init()
+    if mode == 0 { return 1u8 }
+    defer Vault.shutdown()
+    if mode != 3 { return 1u8 }
+    let width = Vault.get(0,33)
+    let height = Vault.get(0,34)
+    let dark = Vault.get(0,22)
+    if width == 0 || height == 0 || width > 4096 || height > 4096 { return 2u8 }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let s = State { dark:dark != 0 }
+    let win = ui.Window.open(w,h,"Bloodwarden",if s.dark { .Dark } else { .Light },.Headless { scale:.Scale1x })
+    if !win.is_open() { return 3u8 }
+    defer win.close()
+    register_icons(mut win)
+    s.logo = load_brand(mut win)
+    if s.logo.is_none() { return 6u8 }
+    let scene = ui.Scene.open<Msg>(1024,w,h)
+    scene.prefer(.Instant)
+    if Vault.get(0,37) == 1 {
+        let result = exercise(mut s,mut scene,mut win)
+        if result != 0 {
+            scene.invalidate()
+            let kind = scene.step_host_with(s,mut win,draw)
+            let _ = win.present_offscreen(mut scene,kind,false)
+            let _ = win.screenshot("exercise-failure.png")
+        }
+        clear_descriptors(mut s.items)
+        clear_editors(mut s.editors)
+        return result
+    }
+    for pass in 0u64..3u64 {
+        let status = Vault.tick(width,height,dark)
+        if status == 2 { return 4u8 }
+        if status == 1 { refresh(mut s) }
+        if s.items.is_empty() { return 4u8 }
+        scene.invalidate()
+        let kind = scene.step_host_with(s,mut win,draw)
+        if restore(mut s,mut scene,status == 1) {
+            scene.invalidate()
+            kind = scene.step_host_with(s,mut win,draw)
+        }
+        if pass == 2 {
+            let _ = win.present_offscreen(mut scene,kind,false)
+        } else {
+            observe(mut s,mut scene,true)
+        }
+    }
+    if !win.screenshot("fixture.png") { return 5u8 }
+    0u8
+}
+
+namespace bloodwarden.fixture
+
+pub fn main() -> u8 {
+    provide { bloodwarden.Vault, ui.WindowHost } {
+        bloodwarden.render_fixture()
+    }
+}

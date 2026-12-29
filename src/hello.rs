@@ -1,5 +1,5 @@
 //! Windows desktop interop. Verification runs on a dedicated MTA thread, with
-//! the actual CPUI window as owner. No key, PIN or Hello assertion goes to disk.
+//! the actual Blood window as owner. No key, PIN or Hello assertion goes to disk.
 use anyhow::{Context, Result, bail, ensure};
 use windows::{
     Security::Credentials::UI::{
@@ -58,7 +58,7 @@ pub fn verify(window: usize, prompt: &str) -> Result<()> {
     let hwnd = HWND(window as _);
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    ensure!(pid == std::process::id(), "請在 Cwarden 視窗中重試");
+    ensure!(pid == std::process::id(), "請在 Bloodwarden 視窗中重試");
     let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()?;
     // This HWND belongs to this process, and the OS owns the confirmation prompt.
     let op: IAsyncOperation<Verdict> =
@@ -77,7 +77,7 @@ impl Protected {
     pub fn enroll(window: usize, email: &str, data: Zeroizing<Vec<u8>>) -> Result<Self> {
         verify(
             window,
-            &format!("允許本次執行期間使用 Windows Hello 解鎖 Cwarden（{email}）"),
+            &format!("允許本次執行期間使用 Windows Hello 解鎖 Bloodwarden（{email}）"),
         )?;
         Self::protect(data)
     }
@@ -97,7 +97,7 @@ impl Protected {
         Ok(Self(data))
     }
     pub fn unlock(&self, window: usize, email: &str) -> Result<Zeroizing<Vec<u8>>> {
-        verify(window, &format!("解鎖 Cwarden（{email}）"))?;
+        verify(window, &format!("解鎖 Bloodwarden（{email}）"))?;
         self.unprotect()
     }
     fn unprotect(&self) -> Result<Zeroizing<Vec<u8>>> {

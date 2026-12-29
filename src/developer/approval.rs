@@ -1,20 +1,17 @@
 //! A separate, short-lived window. No secrets in the window title or preview.
 use super::ui::l;
 use super::*;
-use cpui::IconName as I;
+use crate::blood::IconName as I;
 
-pub(crate) fn window() -> cpui::Window {
-    cpui::Window::named("tool-access")
+pub(crate) fn window() -> crate::blood::Window {
+    crate::blood::Window::named("tool-access")
 }
-pub(crate) fn options(logo: Bitmap) -> Options {
-    Options::new(l("確認工具存取 — Cwarden", "Review tool access — Cwarden"))
-        .size(480, 302)
-        .centered()
-        .decorations(false)
-        .transparent(true)
-        .resizable(false)
-        .focused(true)
-        .icon(logo)
+pub(crate) fn options() -> Options {
+    Options::new(l(
+        "確認工具存取 — Bloodwarden",
+        "Review tool access — Bloodwarden",
+    ))
+    .size(480, 302)
 }
 
 fn heading(action: &Action) -> String {
@@ -112,12 +109,13 @@ fn details(ui: &mut Ui<'_>, action: &Action, accounts: &Accounts, v: &Vault) {
     }
 }
 
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn approval_ui(&mut self, ui: &mut Ui<'_>) {
         if ui.shortcut_pressed(Shortcut::command('l')) {
             self.lock();
         }
-        if ui.key_pressed(cpui::Key::Escape) || ui.shortcut_pressed(Shortcut::command('w')) {
+        if ui.key_pressed(crate::blood::Key::Escape) || ui.shortcut_pressed(Shortcut::command('w'))
+        {
             self.dev.cancel();
         }
         let (Some(p), Some(c)) = (&self.dev.pending, &self.connection) else {
@@ -217,8 +215,8 @@ impl Cwarden {
                     .gap(8)
                     .drag_window()
                     .children(|ui| {
-                        ui.image(&self.logo).size(18, 18).alt("Cwarden");
-                        ui.text("Cwarden").font_semibold();
+                        ui.brand(18);
+                        ui.text("Bloodwarden").font_semibold();
                         ui.text(l("工具存取", "Tool access")).muted().text_sm();
                         ui.spacer();
                         ui.text(format!(
@@ -247,7 +245,7 @@ impl Cwarden {
                             if let Some(i) = item {
                                 graphite::tile(ui, i, 38);
                             } else {
-                                ui.icon(I::ShieldCheck).size(24);
+                                ui.icon(I::ShieldCheck).square(24);
                             }
                             ui.column().w_fill().gap(2).children(|ui| {
                                 ui.text(name)
@@ -265,7 +263,9 @@ impl Cwarden {
                         });
                         ui.row().w_fill().h(1).bg(t.foreground.alpha(0.09));
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.icon(I::Terminal).size(16).text_color(t.muted_foreground);
+                            ui.icon(I::Terminal)
+                                .square(16)
+                                .text_color(t.muted_foreground);
                             ui.text(caller).w_fill().truncate().tooltip(path);
                             if !pid.is_empty() {
                                 ui.text(format!("PID {pid}")).muted().text_sm();
@@ -322,7 +322,7 @@ impl Cwarden {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cpui_test::{Harness, Role, Setup};
+    use crate::blood::test::{Harness, Role, Setup};
     #[test]
     #[ignore = "changes process locale, run with --test-threads=1"]
     fn approval_window() -> Result<()> {
@@ -342,7 +342,7 @@ mod tests {
         let vault = Arc::new(vault);
         for english in [true, false] {
             lang::set(english);
-            let mut app = Cwarden::new();
+            let mut app = Bloodwarden::new();
             app.email = "usagi@chiikawarden.test".into();
             app.connection = Some(Connection {
                 session: session.clone(),
@@ -357,24 +357,22 @@ mod tests {
                 Setup::new().size(480, 302).scale(1.5).theme(theme(true)),
                 app,
             );
-            h.ctx.set_windows(window(), &[cpui::Window::MAIN, window()]);
+            h.show(window());
             h.frame();
             h.frame();
             h.get(
                 Role::Button,
                 l("使用 Windows Hello 核准", "Approve with Windows Hello"),
             );
-            if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-                h.assert_snapshot(if english { "approval" } else { "approval-zh" });
-            }
+            h.assert_scene(if english { "approval" } else { "approval-zh" });
             h.click(Role::Button, l("詳細資料", "Details"));
             h.resize(480, 506);
             h.frame();
             assert!(h.app.dev.pending.as_ref().unwrap().expanded);
-            if english && std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-                h.assert_snapshot("approval-expanded");
+            if english {
+                h.assert_scene("approval-expanded");
             }
-            h.key(cpui::Key::Escape);
+            h.key(crate::blood::Key::Escape);
             h.frame();
             assert!(!h.app.dev.busy() && h.app.connection.is_some());
             assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));

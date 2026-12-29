@@ -1,18 +1,17 @@
 //! Dedicated full-page Password Health dashboard (modeled on Triwarden's WatchtowerView).
 use super::*;
+use crate::blood::IconName as I;
 use crate::{
     graphite::{edge, strong, tile},
     health::Filter,
     lang::{localized, tr},
 };
-use cpui::IconName as I;
 use std::collections::BTreeMap;
 
 const FIRST_REUSE_GROUPS: usize = 8;
 
 fn score_ring(ui: &mut Ui<'_>, score: f32) {
     let t = ui.theme();
-    let pct = (score.clamp(0.0, 1.0) * 100.0).round() as u32;
     let color = if score > 0.9 {
         t.success
     } else if score > 0.7 {
@@ -22,26 +21,7 @@ fn score_ring(ui: &mut Ui<'_>, score: f32) {
     };
     let track = t.muted_foreground.alpha(0.22);
     let frac = score.clamp(0.0, 1.0);
-    ui.column().size(92, 92).center().children(|ui| {
-        ui.canvas(92, 92).paint(move |p| {
-            let center = (46.0, 46.0);
-            let radius = 38.0;
-            let stroke = 7.5;
-            p.circle(center, radius, stroke, track);
-            if frac > 0.001 {
-                let steps = 80usize;
-                let point = |n: usize| {
-                    let a = std::f32::consts::TAU * frac * n as f32 / steps as f32;
-                    (center.0 + radius * a.sin(), center.1 - radius * a.cos())
-                };
-                for n in 0..steps {
-                    p.line(point(n), point(n + 1), stroke, color);
-                }
-            }
-        });
-    });
-    // Overlay score text neatly beside/inside via a dedicated column in the header.
-    let _ = pct;
+    ui.ring(92, frac, color, track);
 }
 
 fn issue_icon(filter: Filter) -> I {
@@ -390,7 +370,7 @@ impl Browser {
                                 .border(1, edge(t))
                                 .children(|ui| {
                                     ui.icon(I::ShieldCheck)
-                                        .size(28)
+                                        .square(28)
                                         .text_color(t.muted_foreground);
                                     ui.text(self.empty_message(v)).muted();
                                 });
@@ -404,7 +384,7 @@ impl Browser {
                                 .bg(strong(t))
                                 .border(1, edge(t))
                                 .children(|ui| {
-                                    ui.icon(I::ShieldCheck).size(28).text_color(t.success);
+                                    ui.icon(I::ShieldCheck).square(28).text_color(t.success);
                                     ui.heading(tr("狀態良好"));
                                     ui.text(if done == 0 {
                                         tr("沒有發現過短、重複使用或未加密的密碼。可執行密碼洩漏檢查進一步確認。")
@@ -452,7 +432,7 @@ impl Browser {
                     .gap(4)
                     .children(|ui| {
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.icon(issue_icon(cat)).size(16).text_color(tint);
+                            ui.icon(issue_icon(cat)).square(16).text_color(tint);
                             ui.text(cat.title()).font_semibold();
                             ui.badge(items.len().to_string());
                         });
@@ -518,7 +498,7 @@ impl Browser {
                     .children(|ui| {
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
                             ui.icon(issue_icon(Filter::Reused))
-                                .size(16)
+                                .square(16)
                                 .text_color(tint);
                             ui.text(Filter::Reused.title()).font_semibold();
                             ui.badge(items.len().to_string());
@@ -618,7 +598,7 @@ impl Browser {
                     .children(|ui| {
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
                             ui.icon(issue_icon(Filter::Duplicate))
-                                .size(16)
+                                .square(16)
                                 .text_color(tint);
                             ui.text(Filter::Duplicate.title()).font_semibold();
                             ui.badge(items.len().to_string());

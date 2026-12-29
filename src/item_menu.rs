@@ -1,7 +1,7 @@
 //! The same actions are available from a vault row and its detail header.
 use super::*;
+use crate::blood::IconName as I;
 use crate::lang::tr;
-use cpui::IconName as I;
 
 #[derive(Clone)]
 pub enum Command {
@@ -32,7 +32,7 @@ pub(crate) fn website(i: &Item) -> Option<reqwest::Url> {
 
 pub fn menu(
     ui: &mut Ui<'_>,
-    target: &cpui::Response,
+    target: &crate::blood::Response,
     i: &Item,
     local: bool,
     readonly: bool,

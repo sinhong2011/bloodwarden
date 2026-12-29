@@ -155,7 +155,7 @@ mod tests {
         ensure!(s.api == format!("{KIRI}/api"));
         csv_check(&s, &v).context("CSV")?;
         file_check(&s, &v, None).context("file Send")?;
-        if std::env::var_os("CWARDEN_MAILPIT_TEST").is_some() {
+        if std::env::var_os("BLOODWARDEN_MAILPIT_TEST").is_some() {
             invite_check(&s, &v).context("Mailpit invite")?;
         }
         Ok(())

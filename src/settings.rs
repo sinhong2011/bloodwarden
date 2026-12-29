@@ -1,12 +1,27 @@
 use super::*;
+use crate::blood::{IconName as I, Key, Window};
 use crate::lang::tr;
-use cpui::{IconName as I, Key, Window};
+
+fn extension_dir(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    // Packaged builds ship extension/ next to the binary. A local Cargo build
+    // runs from target/release even if launched from another working directory.
+    let sibling = dir.join("extension");
+    if sibling.join("manifest.json").is_file() {
+        return Some(sibling);
+    }
+    let target = dir.parent()?;
+    if target.file_name()? != "target" {
+        return None;
+    }
+    let source = target.parent()?.join("extension");
+    source.join("manifest.json").is_file().then_some(source)
+}
 
 pub fn window() -> Window {
     Window::named("settings")
 }
 fn title() -> String {
-    format!("{} — Cwarden", tr("設定"))
+    format!("{} — Bloodwarden", tr("設定"))
 }
 pub(crate) fn small(ui: &mut Ui<'_>, text: &str) {
     ui.text(text).muted().text_sm().w_fill();
@@ -89,21 +104,18 @@ pub(crate) fn toggle(ui: &mut Ui<'_>, value: &mut bool, label: &str, hint: &str,
     });
 }
 pub(crate) fn divider(ui: &mut Ui<'_>) {
-    let edge = ui.theme().foreground.alpha(0.09);
+    let edge = ui.theme().border;
     ui.row().h(1).w_fill().bg(edge);
 }
-pub(crate) fn options(logo: Bitmap) -> Options {
-    Options::new(title())
-        .size(820, 640)
-        .min_size(680, 460)
-        .icon(logo)
+pub(crate) fn options() -> Options {
+    Options::new(title()).size(820, 640).min_size(680, 460)
 }
-impl Cwarden {
+impl Bloodwarden {
     pub(crate) fn open_settings(&mut self, ui: &mut Ui<'_>) {
         if self.connection.is_none() {
             return;
         }
-        ui.open_window(window(), options(self.logo.clone()));
+        ui.open_window(window(), options());
     }
     pub(crate) fn settings_ui(&mut self, ui: &mut Ui<'_>) {
         if ui.shortcut_pressed(Shortcut::command('l')) {
@@ -119,7 +131,7 @@ impl Cwarden {
         }
         ui.set_title(title());
         let input = ui.input();
-        if input.pressed || input.scroll != 0. || !input.text.is_empty() || !input.keys.is_empty() {
+        if input.pressed || input.scroll != 0. || input.edited() || !input.keys.is_empty() {
             self.last = Instant::now();
         }
         if self.enrolling.is_some() {
@@ -315,20 +327,19 @@ impl Cwarden {
                 ui.text(tr("欄位填入與儲存提示")).font_semibold();
                 ui.text(tr("允許此網站後，點欄位右側的鑰匙或按 Alt + ↓。送出表單後可在桌面確認儲存或更新密碼。")).w_fill().text_sm();
                 ui.text(tr("通行金鑰")).font_semibold();
-                ui.text(tr("選擇「本頁使用 Cwarden 通行金鑰」，再點網站的建立或登入按鈕。每次都需要 Windows Hello。")).text_sm().w_fill();
-                ui.text(tr("在 Chrome 或 Edge 擴充功能頁開啟開發人員模式，載入下方資料夾。只想填入一次時，可直接點工具列的 Cwarden。")).muted().w_fill();
+                ui.text(tr("選擇「本頁使用 Bloodwarden 通行金鑰」，再點網站的建立或登入按鈕。每次都需要 Windows Hello。")).text_sm().w_fill();
+                ui.text(tr("在 Chrome 或 Edge 擴充功能頁開啟開發人員模式，載入下方資料夾。只想填入一次時，可直接點工具列的 Bloodwarden。")).muted().w_fill();
                 if let Ok(exe) = std::env::current_exe()
                     && let Some(dir) = exe.parent()
                 {
-                    let ext = dir.join("extension");
-                    let path = if ext.is_dir() {
-                        ext
+                    if let Some(path) = extension_dir(dir) {
+                        ui.text(path.to_string_lossy()).text_sm().w_fill();
                     } else {
-                        std::env::current_dir()
-                            .unwrap_or_default()
-                            .join("extension")
-                    };
-                    ui.text(path.to_string_lossy()).text_sm().w_fill();
+                        ui.text(crate::lang::localized!(
+                            "找不到瀏覽器擴充套件。請將 extension 資料夾放在 Bloodwarden.exe 旁。",
+                            "Browser extension missing. Place the extension folder beside Bloodwarden.exe."
+                        )).text_sm().w_fill().text_color(t.warning);
+                    }
                 }
                 if ui
                     .button(if self.bridge.enabled {
@@ -364,18 +375,18 @@ impl Cwarden {
                 });
             }
             License => group(ui, |ui| {
-                ui.text("Cwarden  ·  GNU GPL v3").font_semibold();
+                ui.text("Bloodwarden  ·  GNU GPL v3").font_semibold();
                 for block in include_str!("../LICENSE").split("\n\n") {
                     ui.text(block.trim()).text_sm().w_fill();
                 }
             }),
             About => group(ui, |ui| {
-                ui.image(&self.logo).size(52, 52).alt("Cwarden");
-                ui.heading(concat!("Cwarden  ", env!("CARGO_PKG_VERSION")));
-                small(ui, "Windows x64  ·  Rust / CPUI");
+                ui.brand(52);
+                ui.heading(concat!("Bloodwarden  ", env!("CARGO_PKG_VERSION")));
+                small(ui, "Windows x64  ·  Rust / Blood");
                 if ui.button(tr("來源程式碼")).outline().clicked() {
                     review::open_guide(
-                        &reqwest::Url::parse("https://github.com/sinhong2011/cwarden").unwrap(),
+                        &reqwest::Url::parse("https://github.com/sinhong2011/bloodwarden").unwrap(),
                     );
                 }
             }),

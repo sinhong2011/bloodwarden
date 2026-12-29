@@ -1,5 +1,5 @@
 use super::*;
-use cpui_test::{Harness, Setup};
+use crate::blood::test::{Harness, Setup};
 
 fn connection(path: std::path::PathBuf, write: bool) -> Connection {
     std::fs::write(&path, include_bytes!("../../tests/fixtures/external.kdbx")).unwrap();
@@ -30,8 +30,8 @@ fn connection(path: std::path::PathBuf, write: bool) -> Connection {
         sync: Default::default(),
     }
 }
-fn app(dir: &std::path::Path) -> Cwarden {
-    let mut app = Cwarden::new();
+fn app(dir: &std::path::Path) -> Bloodwarden {
+    let mut app = Bloodwarden::new();
     app.server = 4;
     app.email = "Work Vault.kdbx".into();
     app.connection = Some(connection(dir.join(&app.email), true));
@@ -39,94 +39,27 @@ fn app(dir: &std::path::Path) -> Cwarden {
 }
 
 #[test]
-#[ignore = "renders English documentation with synthetic data, run alone"]
+#[ignore = "checks the English documentation scenes with synthetic data, run alone"]
 fn readme_screens() {
-    crate::lang::set(true);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app(dir.path());
-    app.local.path = dir.path().join(&app.email);
-    app.local.write = true;
-    let v = Arc::get_mut(&mut app.connection.as_mut().unwrap().vault).unwrap();
-    v.items.clear();
-    v.folders = vec![
-        ("a".into(), "Engineering/Cloud".into()),
-        ("b".into(), "Design".into()),
-    ];
-    for (name, domain, kind) in [
-        ("Cloudflare", "dash.cloudflare.com", 1),
-        ("Design handoff", "", 2),
-        ("Figma", "www.figma.com", 1),
-        ("GitHub", "github.com", 1),
-        ("GitLab", "gitlab.com", 1),
-        ("Linear", "linear.app", 1),
-        ("Mail", "mail.example.org", 1),
-        ("Notion", "www.notion.so", 1),
-        ("Office Wi-Fi", "", 2),
-        ("Project archive", "", 2),
-        ("Slack", "slack.com", 1),
-        ("Travel card", "", 3),
-        ("Vercel", "vercel.com", 1),
-        ("Work identity", "", 4),
-    ] {
-        let mut item = Item::new();
-        item.id = Uuid::new_v4();
-        item.kind = kind;
-        item.name = name.into();
-        item.favorite = matches!(name, "GitHub" | "Figma" | "Linear");
-        item.folder = if name == "Figma" { "b" } else { "a" }.into();
-        if kind == 1 {
-            let url = format!("https://{domain}");
-            item.data.insert("uri", url.clone());
-            item.sites.push((url, None));
-            item.data.insert(
-                "username",
-                if name.starts_with("Git") {
-                    "alex-morgan"
-                } else {
-                    "alex@example.org"
-                }
-                .into(),
-            );
-            item.data
-                .insert("password", format!("Example!83-{name}-Test"));
-            if matches!(name, "GitHub" | "Cloudflare" | "Figma") {
-                item.data
-                    .insert("totp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into());
-            }
-        }
-        if name == "GitHub" {
-            app.browser.selected = Some(item.id);
-        }
-        v.items.push(item);
-    }
-    v.index();
-    let mut h = Harness::with(
-        Setup::new()
-            .size(1190, 800)
-            .fonts(cpui::FontSet::default())
-            .theme(theme(true)),
-        app,
-    );
+    let app = crate::ui_fixture("vault");
+    let mut h = Harness::with(Setup::new().size(1190, 800).theme(theme(true)), app);
     h.frame();
     h.frame();
-    snapshot(&h, "readme-vault");
+    h.assert_scene("readme-vault");
     h.app.open_palette();
-    h.ctx.set_windows(window(), &[cpui::Window::MAIN, window()]);
+    h.show(window());
     h.resize(614, 382);
     h.frame();
     h.type_text("#Engineering type:login git");
     h.frame();
-    snapshot(&h, "readme-palette");
+    h.assert_scene("readme-palette");
     h.app.palette = None;
     h.app.settings_tab = crate::settings::Pane::Developer;
-    h.ctx.set_windows(
-        crate::settings::window(),
-        &[cpui::Window::MAIN, crate::settings::window()],
-    );
+    h.show(crate::settings::window());
     h.resize(880, 830);
     h.frame();
     h.frame();
-    snapshot(&h, "readme-developer");
+    h.assert_scene("readme-developer");
     crate::lang::set(false);
 }
 #[test]
@@ -138,7 +71,7 @@ fn scopes_and_expiration() {
         connection: Some(connection(dir.path().join("other.kdbx"), false)),
         ..Default::default()
     });
-    let rows = |a: &Cwarden, s| a.options(s, &Palette::default());
+    let rows = |a: &Bloodwarden, s| a.options(s, &Palette::default());
     assert_eq!(rows(&app, "#cafe type:login").len(), 2);
     let both = rows(&app, "@other #\"Café Team\" login: example");
     assert_eq!(both.len(), 1);
@@ -162,17 +95,11 @@ fn scopes_and_expiration() {
     app.lock();
     assert!(rows(&app, "#").is_empty());
 }
-fn panel(dir: &std::path::Path) -> Harness<Cwarden> {
+fn panel(dir: &std::path::Path) -> Harness<Bloodwarden> {
     let mut app = app(dir);
     app.open_palette();
-    let mut h = Harness::with(
-        Setup::new()
-            .size(614, 382)
-            .fonts(cpui::FontSet::default())
-            .theme(theme(true)),
-        app,
-    );
-    h.ctx.set_windows(window(), &[cpui::Window::MAIN, window()]);
+    let mut h = Harness::with(Setup::new().size(614, 382).theme(theme(true)), app);
+    h.show(window());
     h.frame();
     h.frame();
     h
@@ -188,8 +115,8 @@ fn tab_completes_and_keeps_typing() {
     ] {
         h.type_text(input);
         h.frame();
-        if input == "type:lo" && std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-            h.assert_snapshot("palette-scopes");
+        if input == "type:lo" {
+            h.assert_scene("palette-scopes");
         }
         h.key(Key::Tab);
         h.frame();
@@ -209,7 +136,7 @@ fn tab_completes_and_keeps_typing() {
 fn generate_and_create_without_clipboard() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = panel(dir.path());
-    let value = |h: &Harness<Cwarden>| {
+    let value = |h: &Harness<Bloodwarden>| {
         h.app
             .palette
             .as_ref()
@@ -222,9 +149,7 @@ fn generate_and_create_without_clipboard() {
     };
     h.type_text("gen 24");
     h.frame();
-    if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-        h.assert_snapshot("palette-generator");
-    }
+    h.assert_scene("palette-generator");
     let first = value(&h);
     assert_eq!(first.len(), 24);
     h.frame();
@@ -265,7 +190,7 @@ fn phrase_limits_and_restrictions() {
     assert!(p.generated.is_none());
 }
 
-fn wait_for_job(h: &mut Harness<Cwarden>) {
+fn wait_for_job(h: &mut Harness<Bloodwarden>) {
     for _ in 0..400 {
         h.frame();
         if h.app.pending.is_none() {
@@ -278,19 +203,15 @@ fn wait_for_job(h: &mut Harness<Cwarden>) {
     h.frame();
     h.frame();
 }
-fn snapshot(h: &Harness<Cwarden>, name: &str) {
-    if std::env::var_os("CPUI_UPDATE_SNAPSHOTS").is_some() {
-        h.assert_snapshot(name);
-    }
-}
-fn unlock(h: &mut Harness<Cwarden>, password: &str) {
+
+fn unlock(h: &mut Harness<Bloodwarden>, password: &str) {
     h.app.lock();
     h.app.open_palette();
-    h.ctx.set_windows(window(), &[cpui::Window::MAIN, window()]);
+    h.show(window());
     h.resize(480, 178);
     h.frame();
     h.frame();
-    snapshot(h, "palette-unlock");
+    h.assert_scene("palette-unlock");
     h.type_text(password);
     h.frame();
     assert!(h.app.palette.as_ref().unwrap().unlock.password.as_str() == password);
@@ -299,7 +220,7 @@ fn unlock(h: &mut Harness<Cwarden>, password: &str) {
         !reply
             .open_windows
             .iter()
-            .any(|(w, _)| *w == cpui::Window::MAIN)
+            .any(|(w, _)| *w == crate::blood::Window::MAIN)
     );
     wait_for_job(h);
     assert!(h.app.connection.is_some() && !h.app.locked && h.app.floating());
@@ -308,7 +229,7 @@ fn unlock(h: &mut Harness<Cwarden>, password: &str) {
 }
 fn workflow(kiri: bool) {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = Cwarden::new();
+    let mut app = Bloodwarden::new();
     let mut account = api::kiri_tests::account("usagi");
     if kiri {
         app.email = account.email.clone();
@@ -324,13 +245,7 @@ fn workflow(kiri: bool) {
         .unwrap();
         account.password = Zeroizing::new("test-interop".into());
     }
-    let mut h = Harness::with(
-        Setup::new()
-            .size(614, 382)
-            .fonts(cpui::FontSet::default())
-            .theme(theme(true)),
-        app,
-    );
+    let mut h = Harness::with(Setup::new().size(614, 382).theme(theme(true)), app);
     h.app.locked = true;
     unlock(&mut h, &account.password);
     let marker = format!("Palette-{}", Uuid::new_v4());
@@ -375,15 +290,15 @@ fn workflow(kiri: bool) {
         draft.data.insert("username", "palette-qa".into());
         draft.data.insert("uri", "https://example.test".into());
         draft.favorite = true;
-        h.ctx.set_windows(cpui::Window::MAIN, &[cpui::Window::MAIN]);
+        h.show(crate::blood::Window::MAIN);
         h.resize(1190, 800);
         h.frame();
         h.frame();
         h.shortcut(Shortcut::command('s'));
         wait_for_job(&mut h);
         assert!(h.app.browser.draft.is_none(), "saved draft");
-        // A single harness shares the toast queue across simulated windows.
-        h.advance(Duration::from_secs(6));
+        // Expire the save notification before opening the next view.
+        h.expire_toast();
         unlock(&mut h, &account.password);
         let q = format!(
             "@{} #{} type:login palette-qa",
@@ -408,7 +323,7 @@ fn workflow(kiri: bool) {
         h.key(Key::Tab);
         h.frame();
         assert!(h.app.palette.as_ref().unwrap().actions.is_some());
-        snapshot(&h, "palette-actions");
+        h.assert_scene("palette-actions");
         h.key(Key::Escape);
         h.frame();
         assert_eq!(h.app.palette.as_ref().unwrap().query, q);
@@ -422,8 +337,8 @@ fn workflow(kiri: bool) {
         h.resize(400, 294);
         h.frame();
         h.frame();
-        snapshot(&h, "tray-panel");
-        h.click(cpui_test::Role::Button, tr("密碼產生器"));
+        h.assert_scene("tray-panel");
+        h.click(crate::blood::test::Role::Button, tr("密碼產生器"));
         h.frame();
         assert!(h.app.palette.as_ref().unwrap().generated.is_some());
         h.key(Key::Escape);
@@ -496,7 +411,7 @@ fn readonly_quick_actions_and_cancel_unlock() {
 fn tray_save_update_cancel() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = panel(dir.path());
-    let prompt = |h: &mut Harness<Cwarden>, secret: &str, height| {
+    let prompt = |h: &mut Harness<Bloodwarden>, secret: &str, height| {
         let mut r = bridge::Request::example_save(secret);
         r.until = Instant::now() + Duration::from_secs(60);
         h.app.bridge.request = Some(r);
@@ -509,8 +424,8 @@ fn tray_save_update_cancel() {
         h.frame();
     };
     prompt(&mut h, "first-test", 218);
-    snapshot(&h, "tray-save");
-    h.click(cpui_test::Role::Button, tr("儲存登入資料"));
+    h.assert_scene("tray-save");
+    h.click(crate::blood::test::Role::Button, tr("儲存登入資料"));
     wait_for_job(&mut h);
     let v = &h.app.connection.as_ref().unwrap().vault;
     let i = v
@@ -521,10 +436,10 @@ fn tray_save_update_cancel() {
     assert!(i.get("password") == "first-test");
     let id = i.id;
     assert!(!bridge::Request::example_save("first-test").needs_prompt(v));
-    h.advance(Duration::from_secs(6));
+    h.expire_toast();
     prompt(&mut h, "second-test", 268);
-    snapshot(&h, "tray-update");
-    h.click(cpui_test::Role::Button, tr("更新密碼"));
+    h.assert_scene("tray-update");
+    h.click(crate::blood::test::Role::Button, tr("更新密碼"));
     wait_for_job(&mut h);
     assert!(
         h.app
@@ -584,9 +499,9 @@ fn tray_foreground_site() {
     h.resize(400, 389);
     h.frame();
     h.frame();
-    snapshot(&h, "tray-website");
+    h.assert_scene("tray-website");
     // An artificial browser HWND must fail the actual foreground restoration check.
-    h.click_at((150., 174.));
+    h.click_row("work@example.org", false);
     h.frame();
     assert!(h.app.palette.as_ref().unwrap().failed);
 }

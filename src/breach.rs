@@ -114,7 +114,7 @@ impl Scan {
         });
         std::thread::spawn(move || {
             let Ok(client) = reqwest::blocking::Client::builder()
-                .user_agent("Cwarden")
+                .user_agent("Bloodwarden")
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(15))
@@ -151,7 +151,7 @@ impl Scan {
             });
         });
     }
-    pub fn poll(&mut self, v: &mut Vault, ui: &mut cpui::Ui<'_>) {
+    pub fn poll(&mut self, v: &mut Vault, ui: &mut crate::blood::Ui<'_>) {
         if self.job.is_none() {
             return;
         }
@@ -294,9 +294,9 @@ mod tests {
         assert_eq!(new.items[1].groups.breaches, Some(11));
     }
     #[test]
-    #[ignore = "public HIBP example only, opt in with CWARDEN_HIBP_TEST"]
+    #[ignore = "public HIBP example only, opt in with BLOODWARDEN_HIBP_TEST"]
     fn public_example() {
-        if std::env::var_os("CWARDEN_HIBP_TEST").is_none() {
+        if std::env::var_os("BLOODWARDEN_HIBP_TEST").is_none() {
             return;
         }
         let mut v = fixture();

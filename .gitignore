@@ -1,4 +1,6 @@
 /target/
+/desktop/.blood/
+/desktop/lib/
 /.build/
 /dist/
 /tests/snapshots/

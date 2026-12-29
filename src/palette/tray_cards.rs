@@ -1,7 +1,7 @@
 use super::*;
 use crate::lang::localized;
 
-impl Cwarden {
+impl Bloodwarden {
     pub(super) fn site_rows(
         &self,
         ui: &mut Ui<'_>,
@@ -26,7 +26,9 @@ impl Cwarden {
                 .h(30)
                 .gap(8)
                 .children(|ui| {
-                    ui.icon(I::Refresh).size(14).text_color(t.muted_foreground);
+                    ui.icon(I::Refresh)
+                        .square(14)
+                        .text_color(t.muted_foreground);
                     ui.text(tr("填入中止，請回到原欄位再試一次。"))
                         .text_sm()
                         .muted()
@@ -64,7 +66,7 @@ impl Cwarden {
                     .gap(6)
                     .h(22)
                     .children(|ui| {
-                        ui.icon(I::Link).size(14).text_color(t.muted_foreground);
+                        ui.icon(I::Link).square(14).text_color(t.muted_foreground);
                         ui.text(&site.origin)
                             .text_sm()
                             .font_semibold()
@@ -97,12 +99,10 @@ impl Cwarden {
                                         .truncate();
                                 });
                                 ui.icon(I::ChevronRight)
-                                    .size(15)
+                                    .square(15)
                                     .text_color(t.muted_foreground);
                             });
-                        if hit.hovered() {
-                            ui.set_cursor(cpui::CursorIcon::Pointer);
-                        }
+
                         if hit.clicked() {
                             *chosen = Some(Target::Site(i.id));
                         }
@@ -138,7 +138,7 @@ impl Cwarden {
                             .gap(10)
                             .h(28)
                             .children(|ui| {
-                                ui.icon(I::ShieldCheck).size(18);
+                                ui.icon(I::ShieldCheck).square(18);
                                 ui.text(localized!("已儲存", "Saved")).font_medium();
                                 ui.text(&self.email).muted().text_sm().w_fill().truncate();
                             });
@@ -193,7 +193,7 @@ impl Cwarden {
             .gap(10)
             .children(|ui| {
                 ui.row().items_center().gap(9).w_fill().children(|ui| {
-                    ui.icon(I::Key).size(18);
+                    ui.icon(I::Key).square(18);
                     ui.text(tr(if new {
                         "儲存新的登入資料？"
                     } else {

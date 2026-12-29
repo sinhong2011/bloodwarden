@@ -5,7 +5,7 @@ use winreg::RegKey;
 
 pub const ACTIONS: [&str; 5] = [
     "命令面板",
-    "顯示 Cwarden",
+    "顯示 Bloodwarden",
     "鎖定所有保險庫",
     "複製新密碼",
     "自動填入",
@@ -143,7 +143,7 @@ impl Bindings {
         self.active[i] = Some(next);
         self.message = None;
     }
-    pub fn settings(&mut self, ui: &mut cpui::Ui<'_>, tray: Option<&Tray>) {
+    pub fn settings(&mut self, ui: &mut crate::blood::Ui<'_>, tray: Option<&Tray>) {
         ui.row().w_fill().items_center().children(|ui| {
             ui.text(tr("全域快捷鍵")).font_semibold();
             ui.spacer();
@@ -158,8 +158,14 @@ impl Bindings {
         for (i, title) in ACTIONS.iter().enumerate() {
             let title = tr(title);
             ui.key(i, |ui| {
+                let stacked = ui.available_width() < 475.;
+                if stacked {
+                    ui.text(title).w_fill().font_medium();
+                }
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
-                    ui.text(title).w_fill().truncate();
+                    if !stacked {
+                        ui.text(title).w_fill().truncate().tooltip(title);
+                    }
                     let draft = &mut self.draft[i];
                     let before = *draft;
                     ui.select(&mut draft.mods, &modifiers)
@@ -171,6 +177,9 @@ impl Bindings {
                         .disabled(draft.mods == 0);
                     if *draft != before {
                         self.message = None;
+                    }
+                    if stacked {
+                        ui.spacer();
                     }
                     let changed = self.active[i] != Some(*draft);
                     if ui

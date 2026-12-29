@@ -1,7 +1,7 @@
 //! Borderless Windows frame, account switcher and floating controls.
 use super::*;
+use crate::blood::IconName as I;
 use crate::lang::tr;
-use cpui::IconName as I;
 use workspace::source;
 fn tool(ui: &mut Ui<'_>, icon: I, label: &str, enabled: bool) -> bool {
     ui.button(label)
@@ -43,7 +43,7 @@ pub(crate) fn account_avatar(ui: &mut Ui<'_>, name: &str, side: i32) {
                 });
         });
 }
-impl Cwarden {
+impl Bloodwarden {
     pub fn section(&self) -> String {
         if self.browser.draft.is_some() {
             return crate::lang::tr("編輯項目").into();
@@ -187,8 +187,8 @@ impl Cwarden {
         if workspace && enabled && ui.shortcut_pressed(Shortcut::command('f')) {
             if self.browser.page == Page::Codes {
                 self.browser.focus_search = true;
-            } else {
-                self.browser.page = Page::All;
+            } else if self.browser.page != Page::All {
+                self.browser.navigate(Page::All);
             }
         }
         let tools = workspace
@@ -219,8 +219,8 @@ impl Cwarden {
                     .gap(7)
                     .children(|ui| {
                         if !self.collapsed {
-                            ui.image(&self.logo).size(21, 21).alt("Cwarden");
-                            ui.text("Cwarden").font_semibold().text_size(15);
+                            ui.brand(21);
+                            ui.text("Bloodwarden").font_semibold().text_size(15);
                             ui.spacer();
                         }
                         if !self.locked
@@ -423,8 +423,8 @@ impl Cwarden {
         let mut dismiss_keys: Vec<&'static str> = Vec::new();
         ui.with_theme(t.with_radius(12), |ui| {
             ui.popover(&trigger)
-                .side(cpui::Side::Top)
-                .align(cpui::Align::End)
+                .side(crate::blood::Side::Top)
+                .align(crate::blood::Align::End)
                 .w(330)
                 .children(|ui| {
                     ui.column().w_fill().gap(10).p(4).children(|ui| {
@@ -454,7 +454,7 @@ impl Cwarden {
                                     .bg(graphite::strong(t))
                                     .border(1, graphite::edge(t))
                                     .children(|ui| {
-                                        ui.icon(*icon).size(16).text_color(*color);
+                                        ui.icon(*icon).square(16).text_color(*color);
                                         ui.column().w_fill().gap(2).children(|ui| {
                                             ui.text(*title).font_semibold().text_sm();
                                             ui.text(body).text_sm().muted().w_fill();
@@ -495,7 +495,7 @@ impl Cwarden {
                 .gap(12)
                 .children(|ui| {
                     ui.row().w_fill().items_center().gap(10).children(|ui| {
-                        ui.icon(I::Layers).text_color(t.ring).size(20);
+                        ui.icon(I::Layers).text_color(t.ring).square(20);
                         ui.title(crate::lang::tr("所有保險庫"));
                         ui.spacer();
                         if ui
@@ -509,7 +509,7 @@ impl Cwarden {
                             self.tab_list = false;
                         }
                         if tool(ui, I::Close, crate::lang::tr("返回"), true)
-                            || ui.key_pressed(cpui::Key::Escape)
+                            || ui.key_pressed(crate::blood::Key::Escape)
                         {
                             self.tab_list = false;
                         }
@@ -530,7 +530,7 @@ impl Cwarden {
                                     t.muted
                                 })
                                 .children(|ui| {
-                                    ui.icon(l.icon).size(18).text_color(t.ring);
+                                    ui.icon(l.icon).square(18).text_color(t.ring);
                                     ui.column().w_fill().gap(3).children(|ui| {
                                         ui.text(l.title).font_semibold().w_fill().truncate();
                                         ui.text(l.subtitle).text_sm().muted().w_fill().truncate();
@@ -664,7 +664,7 @@ impl Cwarden {
                                 .gap(3)
                                 .children(|ui| {
                                     if !self.idle() || self.watch.checking {
-                                        ui.spinner().size(13);
+                                        ui.spinner().square(13);
                                         ui.text(crate::lang::tr("處理中"))
                                             .text_size(11)
                                             .w_fill()
@@ -676,7 +676,7 @@ impl Cwarden {
                                             .truncate()
                                             .text_color(t.warning);
                                     } else if c.session.offline() {
-                                        ui.icon(I::Lock).size(11).text_color(t.muted_foreground);
+                                        ui.icon(I::Lock).square(11).text_color(t.muted_foreground);
                                         let detail = if c.vault.local {
                                             format!("KeePass · {}", tr("唯讀"))
                                         } else {
@@ -737,7 +737,7 @@ impl Cwarden {
                         }
                     });
                     ui.icon(I::ChevronUpDown)
-                        .size(14)
+                        .square(14)
                         .text_color(t.muted_foreground);
                 })
                 .1
@@ -745,9 +745,7 @@ impl Cwarden {
         if !enabled {
             return;
         }
-        if card.hovered() {
-            ui.set_cursor(cpui::CursorIcon::Pointer);
-        }
+
         let mut menu = t.with_radius(12);
         menu.spacing = 4.;
         menu.font_size_sm = 13.;
@@ -755,11 +753,11 @@ impl Cwarden {
         menu.surface = t.surface.mix(t.foreground, 0.03);
         ui.with_theme(menu, |ui| {
             ui.popover(&card)
-                .side(cpui::Side::Top)
+                .side(crate::blood::Side::Top)
                 .align(if self.locked {
-                    cpui::Align::Center
+                    crate::blood::Align::Center
                 } else {
-                    cpui::Align::Start
+                    crate::blood::Align::Start
                 })
                 .w(328)
                 .children(|ui| {
@@ -829,7 +827,7 @@ impl Cwarden {
                                                         .children(|ui| {
                                                             if l.locked {
                                                                 ui.icon(I::Lock)
-                                                                    .size(12)
+                                                                    .square(12)
                                                                     .text_color(t.muted_foreground);
                                                             }
                                                             ui.text(host)
@@ -846,7 +844,7 @@ impl Cwarden {
                                         }
                                         if i == self.index {
                                             ui.icon(I::Check)
-                                                .size(16)
+                                                .square(16)
                                                 .text_color(t.muted_foreground);
                                         }
                                         ui.context_menu(&row).children(|ui| {
@@ -909,7 +907,7 @@ impl Cwarden {
                     {
                         ui.show_file_dialog(
                             ("open-vault", self.epoch),
-                            cpui::FileDialog::open_file().filter("KeePass", &["kdbx"]),
+                            crate::blood::FileDialog::open_file().filter("KeePass", &["kdbx"]),
                         );
                     }
                     if !self.locked {
@@ -952,7 +950,7 @@ impl Cwarden {
                     {
                         ui.show_file_dialog(
                             ("backup", self.epoch),
-                            cpui::FileDialog::save_file()
+                            crate::blood::FileDialog::save_file()
                                 .file_name("Backup.kdbx")
                                 .filter("KeePass", &["kdbx"]),
                         );
@@ -987,8 +985,8 @@ impl Cwarden {
             ui.text(crate::lang::localized!("將關閉這個帳號並清除本次 Windows Hello 解鎖狀態。已儲存的加密離線副本會保留。","Close this account and clear its Windows Hello session. Saved encrypted offline copies will remain.")).w_fill();
             ui.row().w_fill().items_center().children(|ui|{
                 ui.spacer();
-                if ui.button(tr("取消")).ghost().clicked(){ui.close_dialog(dialog);}
-                if ui.button(tr("登出")).danger().clicked(){ui.close_dialog(dialog);self.sign_out_current();}
+                if ui.button(tr("取消")).ghost().clicked(){ui.close_dialog();}
+                if ui.button(tr("登出")).danger().clicked(){ui.close_dialog();self.sign_out_current();}
             });
         });
         if let Some(path) = ui
@@ -1050,7 +1048,7 @@ impl Cwarden {
         let editing = self.browser.editing();
         if self.collapsed && !editing {
             let x = if w < 1080. { 274. } else { 326. };
-            ui.overlay(cpui::Place::At(x, h - 62.))
+            ui.overlay(crate::blood::Place::At(x, h - 62.))
                 .rounded(14)
                 .bg(t.background)
                 .children(|ui| self.account_card(ui));
@@ -1067,7 +1065,7 @@ impl Cwarden {
         let width = if editing { 34. } else { 90. } + if badge { 28. } else { 0. } + bell_width;
         let seconds = self.clipboard.remaining();
         if seconds > 0 && !editing {
-            ui.overlay(cpui::Place::At(w - width - 142., h - 41.))
+            ui.overlay(crate::blood::Place::At(w - width - 142., h - 41.))
                 .rounded(14)
                 .bg(t.background)
                 .children(|ui| {
@@ -1082,7 +1080,7 @@ impl Cwarden {
                     });
                 });
         }
-        ui.overlay(cpui::Place::At(w - width - 12., h - 44.))
+        ui.overlay(crate::blood::Place::At(w - width - 12., h - 44.))
             .rounded(16)
             .bg(t.background)
             .children(|ui| {

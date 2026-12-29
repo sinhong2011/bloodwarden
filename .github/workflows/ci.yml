@@ -36,7 +36,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked -- --test-threads=1
-      - run: cargo build --release --locked
+      - name: Check, test and build Bloodwarden
+        run: ./scripts/build.ps1 -Test
       - name: Package Windows distribution
         if: github.event_name == 'push'
         run: ./scripts/package.ps1

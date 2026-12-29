@@ -1,8 +1,8 @@
 //! Remember destinations only. Unlock material stays in the live session.
 use super::*;
+use crate::blood::IconName as I;
 use crate::lang::tr;
 use anyhow::{Result, ensure};
-use cpui::IconName as I;
 use std::{fs, path::PathBuf};
 use windows::Win32::{
     Foundation::{HLOCAL, LocalFree},
@@ -37,7 +37,7 @@ impl Destination {
             .gap(2)
             .hover(|s| s.bg(graphite::strong(t)))
             .children_with_response(|ui| {
-                ui.icon(icon).size(15).text_color(t.muted_foreground);
+                ui.icon(icon).square(15).text_color(t.muted_foreground);
                 ui.column().w_fill().gap(0).children(|ui| {
                     let limit = ((ui.available_width() - 17.) / 7.).max(16.) as usize;
                     let title = if title.chars().count() > limit {
@@ -62,9 +62,7 @@ impl Destination {
                     });
                 });
             });
-        if row.hovered() {
-            ui.set_cursor(cpui::CursorIcon::Pointer);
-        }
+
         picked || row.clicked()
     }
     fn from_parts(server: usize, email: &str, custom: &str, local: &local::Form) -> Self {
@@ -187,7 +185,7 @@ impl Recent {
         Ok(())
     }
 }
-impl Cwarden {
+impl Bloodwarden {
     // Restore only the destination. A remembered account has no live session,
     // Hello ticket or key file until the user authenticates again.
     pub(crate) fn restore_destination(&mut self, file: Option<PathBuf>) {

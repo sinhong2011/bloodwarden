@@ -1,9 +1,9 @@
 // All test pages and form contents are synthetic. No external HTTP requests.
-const {chromium}=require(process.env.CWARDEN_PLAYWRIGHT||"playwright");
+const {chromium}=require(process.env.BLOODWARDEN_PLAYWRIGHT||"playwright");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),assert=require("node:assert/strict");
 const ext=fs.mkdtempSync(path.join(os.tmpdir(),"cw-field-test-"));
-const live=process.env.CWARDEN_TRIAL==="1";
-const browser=process.env.CWARDEN_BROWSER || "msedge";
+const live=process.env.BLOODWARDEN_TRIAL==="1";
+const browser=process.env.BLOODWARDEN_BROWSER || "msedge";
 const origin="https://account.example.org";
 const user="sample@example.org";
 const html=`<meta charset="utf-8"><style>body{display:grid;place-items:center;font:16px Segoe UI;background:#eef2f6}form{padding:38px;width:340px;background:white;border-radius:16px}input,button{font:inherit;display:block;border:1px solid #cbd5e1;border-radius:8px;width:100%;height:44px;margin:6px 0 20px;padding:10px}button{background:#3061b4;color:white}h1{font-size:22px}</style>

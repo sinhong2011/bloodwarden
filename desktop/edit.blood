@@ -1,0 +1,362 @@
+namespace bloodwarden
+
+const NOTE_ROW: f32 = 23.0
+const NOTE_PAD: f32 = 4.0
+
+/// Editors survive refreshes of the same field. A new value, owner, or masking
+/// mode discards the previous undo stack. Secrets only enter a masked editor
+/// as one bullet per scalar, including while the caret and selection move.
+struct Editor {
+    id: u64
+    path: ui.Id
+    secret: bool
+    revealed: bool = false
+    notes: bool
+    lines: Vec<ui.TextField> = []
+}
+
+fn line(text: str) -> ui.TextField {
+    let f = ui.TextField {}
+    f.set(text)
+    f
+}
+
+/// TextField.set normalizes tabs, CR and LF to spaces. Notes and passwords
+/// must retain their original bytes when the user edits another character.
+fn exact_line(text: str) -> ui.TextField {
+    ui.TextField {value:text.clone(), rev:1, selection:.{anchor:text.len,caret:text.len}}
+}
+
+fn Editor.value(ed: Editor) -> str {
+    let out = ""
+    for i in 0..ed.lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(ed.lines[i].value)
+    }
+    out
+}
+
+fn byte_at_scalar(text: str, count: u64) -> u64 {
+    let at = 0u64
+    for _i in 0..count {
+        if at >= text.len { break }
+        at += std.text.decode_char(text,at).len
+    }
+    at
+}
+
+fn reconcile(mut old: Vec<Editor>, n: Widget) -> Editor {
+    let secret = n.has(PASSWORD)
+    let revealed = n.has(REVEALED)
+    let notes = n.kind == NOTES
+    let previous = old.find_index(|e| e.id == n.id && e.path == n.path && e.notes == notes)
+    if previous is .Some(i) && old[i].secret == secret && old[i].revealed == revealed {
+        let same = if notes { old[i].value() == n.text.replace("\r\n","\n") } else { old[i].lines[0].value == n.text }
+        if same {
+            return std.mem.replace(mut old[i],Editor { id:0,path:ui.Id.none(),secret:false,notes:false })
+        }
+    }
+    let ed = Editor { id:n.id, path:n.path, secret, revealed, notes }
+    if notes {
+        for part in n.text.replace("\r\n","\n").split("\n") { ed.lines.push(exact_line(part)) }
+    } else if revealed {
+        ed.lines.push(exact_line(n.text))
+    }
+    if ed.lines.is_empty() { ed.lines.push(line(n.text)) }
+    if previous is .Some(i) && !notes {
+        let prior = old[i].lines[0]
+        ed.lines[0].rev = prior.rev + 1
+        // Only transfer character positions across a mask transition. The
+        // editor itself and all undo entries belong to the previous mode.
+        if (old[i].secret && revealed || old[i].revealed && secret) && prior.value.char_count() == n.text.char_count() {
+            let anchor = prior.value[0..prior.selection.anchor].char_count()
+            let caret = prior.value[0..prior.selection.caret].char_count()
+            ed.lines[0].select(byte_at_scalar(n.text,anchor),byte_at_scalar(n.text,caret))
+        }
+    }
+    ed
+}
+
+fn control(n: Widget) -> ui.Id {
+    if n.kind == SLIDER || n.check > 0 { return n.path.child("action") }
+    if n.kind == NOTES { return n.path.child("0") }
+    if n.kind == INPUT { return n.path.child("field") }
+    n.path
+}
+
+/// Pointer and arrow motion live on the scene until the next edit. Mirror
+/// them before a line break, reveal, or navigation uses the model selection.
+fn sync_caret(mut s: State, mut scene: ui.Scene<Msg>) {
+    if !s.request.is_none() { return }
+    let .Some(caret) = scene.eph.caret else { return }
+    let field = scene.focused()
+    if field.is_none() || caret.field != field { return }
+    let head = caret.at.to_u64()
+    let anchor = if scene.eph.selection is .Some(span) && span.field == field { span.anchor.to_u64() } else { head }
+    for ed in mut s.editors {
+        for row in 0..ed.lines.len() {
+            let path = if ed.notes { ed.path.child("${row}") } else { ed.path.child("field") }
+            if path != field { continue }
+            let sel = ed.lines[row].selection
+            if sel.anchor != anchor || sel.caret != head {
+                ed.lines[row].select(anchor,head)
+                if ed.notes { scene.invalidate() }
+            }
+            return
+        }
+    }
+}
+
+/// Keep keyboard navigation and newly inserted lines in the notes viewport.
+/// Use the scroll target for repeated key presses while the display animates.
+fn reveal_note_line(s: State, mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
+    for ed in s.editors {
+        if !ed.notes { continue }
+        let .Some(range) = scene.scroll_range_of(ed.path) else { continue }
+        if range.most <= 0.0 { continue }
+        let .Some(box) = scene.rect_of(ed.path) else { continue }
+        for row in 0..ed.lines.len() {
+            if ed.path.child("${row}") != id { continue }
+            let y = scene.scroll_of(ed.path)
+            let top = row.to_f32() * NOTE_ROW
+            let end = top + NOTE_ROW - (box.h - 2.0 * NOTE_PAD)
+            let target = if top < y { top } else { std.f32.max(y,end) }
+            if std.f32.abs(target - y) < 0.5 { return false }
+            let _ = scene.eph.scroll_by(ed.path,target-y,range.most,scene.now_ns)
+            return true
+        }
+    }
+    false
+}
+
+fn field_view(mut v: ui.View<Msg>, s: State, n: Widget, style: ui.Style) {
+    let id = n.id
+    let ed = s.editors[n.editor]
+    let focus = s.focus == id
+    let outside = v.style(ui.Style {
+        border_w: if focus && style.border_w > 0.0 { 1.5 } else { style.border_w }
+        border: if focus { .Some(ui.Color.from_rgb(if s.dark { 0xf48098 } else { 0xad2145 }, 1.0)) } else { style.border }
+        bg: style.bg
+        radius: std.f32.max(style.radius, 5.0)
+        clip_children: true
+    })
+    let font = style.font
+    let width = std.f32.max(n.pad.left,n.pad.right)
+    // Match the caret to the type height while retaining a full-height hit area.
+    let height = if ed.notes { NOTE_ROW } else if n.h == 0 || n.h == FILL { 34.0 } else { n.h.to_f32() }
+    let inset = std.f32.max(0.0, std.f32.floor((height - font.effective_pt() * 1.5) / 2.0))
+    let placeholder = ed.lines.len() == 1 && ed.lines[0].value.is_empty()
+    let inside = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), color: if placeholder { .None } else { style.color }, font
+        caret_ink: style.color, pad: ui.Insets.xy(width, inset)
+    })
+    let w: ui.Sizing = if n.w == 0 { .Fill } else { dimension(n.w) }
+    let h: ui.Sizing = if n.h == 0 { .Fixed(34.0) } else { dimension(n.h) }
+    if ed.notes {
+        let height_left = if n.h == FILL { 0.0 } else { n.h.to_f32() - 2.0 * NOTE_PAD - ed.lines.len().to_f32() * NOTE_ROW }
+        v.scroll(n.key, ui.Box { w, h, style:outside, pad:ui.Insets.xy(0.0,NOTE_PAD) }) { mut v =>
+            for i in 0..ed.lines.len() {
+                let f = ed.lines[i]
+                // The last field owns the blank area. A separate clickable
+                // spacer would insert an invisible stop in the tab order.
+                let extra = if i+1 == ed.lines.len() { std.f32.max(0.0,height_left) } else { 0.0 }
+                let row_style = if extra > 0.0 {
+                    let base = v.lookup_style(inside)
+                    v.style(ui.Style { pad:ui.Insets { bottom:extra+inset, ..base.pad }, ..base })
+                } else { inside }
+                let spec = ui.FieldSpec { h:.Fixed(NOTE_ROW+extra), style:row_style, font:.Some(font) }
+                v.text_field("${i}", if i == 0 && placeholder { n.hint } else { "" }, f, spec, |move change| Msg.Edit(id, i, move change))
+                v.describe_label(n.name())
+                if f.read_only { v.describe(ui.DISABLED,""); continue }
+                if extra > 0.0 {
+                    v.on_input_masked(ui.InputMask.of(.Down),|move ev| {
+                        if ev.y >= NOTE_ROW && ev.kind is .Down {button:.Left,..} { .Send(.MoveLine(id,i,i)) }
+                        else { .Pass }
+                    })
+                }
+                v.on_key(.Enter, ui.Mods {}, .Break(id, i))
+                if i > 0 { v.on_key(.Up, ui.Mods {}, .MoveLine(id,i,i-1)) }
+                if i + 1 < ed.lines.len() {
+                    v.on_key(.Down, ui.Mods {}, .MoveLine(id,i,i+1))
+                    if f.selection.anchor == f.value.len && f.selection.caret == f.value.len {
+                        v.on_key(.Delete, ui.Mods {}, .Join(id,i+1))
+                    }
+                }
+                if i > 0 && f.selection.anchor == 0 && f.selection.caret == 0 {
+                    v.on_key(.Backspace, ui.Mods {}, .Join(id, i))
+                }
+            }
+        }
+        return
+    }
+    v.stack(n.key, ui.Box { w, h, style:outside }) { mut v =>
+        let f = ed.lines[0]
+        let spec = ui.FieldSpec { w:.Fill, h:.Fill, style:inside, font:.Some(font) }
+        v.text_field("field", n.hint, f, spec, |move change| Msg.Edit(id, 0, move change))
+        v.describe_label(n.name())
+        if f.read_only { v.describe(ui.DISABLED,"") }
+    }
+}
+
+/// A revealed password is still a secret. Replace it without ever calling
+/// TextField.apply_change, which would save plaintext in its undo history.
+fn revealed_edit(mut f: ui.TextField, change: ui.FieldChange) -> bool {
+    if change.basis is .Some(rev) && rev != f.rev { return false }
+    let range = change.selection
+    let a = range.start()
+    let b = range.end()
+    if f.read_only || b > f.value.len || !f.value.is_char_boundary(a) || !f.value.is_char_boundary(b) { return false }
+    match change.operation {
+        .Select => { f.select(range.anchor,range.caret); return false }
+        .Undo => return false
+        .Redo => return false
+        .Backspace => {
+            if a == b && a == 0 { return false }
+            if a == b { a = f.value.prev_grapheme(a) }
+        }
+        .ForwardDelete => {
+            if a == b && b == f.value.len { return false }
+            if a == b { b = f.value.next_grapheme(b) }
+        }
+        .Cut => if a == b { return false }
+        .Type => {}
+        .Paste => {}
+        .Commit => {}
+    }
+    let result = std.text.Builder.new()
+    result.reserve(a + change.text.len + (f.value.len - b))
+    result.push_str_range(f.value,0,a)
+    result.push_str(change.text)
+    let caret = result.len()
+    result.push_str_range(f.value,b,f.value.len - b)
+    f.value.zeroize()
+    f.value = std.text.Builder.finish(move result)
+    f.rev += 1
+    f.select(caret,caret)
+    true
+}
+
+/// Selection positions in Blood count UTF-8 bytes. Every U+2022 in a masked
+/// field is three bytes, so its byte offset is exactly three times its scalar
+/// index. The inserted text is never retained in the editor or undo history.
+fn masked_edit(mut f: ui.TextField, change: ui.FieldChange) -> Option<u64> {
+    if change.basis is .Some(rev) && rev != f.rev { return .None }
+    let range = change.selection
+    if range.anchor % 3 != 0 || range.caret % 3 != 0 { return .None }
+    let a = range.start() / 3
+    let b = range.end() / 3
+    let len = f.value.len / 3
+    if a > len || b > len || f.read_only { return .None }
+    match change.operation {
+        .Select => { f.select(range.anchor, range.caret); return .None }
+        .Undo => return .None
+        .Redo => return .None
+        .Backspace => {
+            if a == b && a == 0 { return .None }
+            if a == b { a -= 1 }
+        }
+        .ForwardDelete => {
+            if a == b && b == len { return .None }
+            if a == b { b += 1 }
+        }
+        .Cut => if a == b { return .None }
+        .Type => {}
+        .Paste => {}
+        .Commit => {}
+    }
+    let count = change.text.char_count()
+    f.set("•".repeat(len - (b - a) + count))
+    let pos = (a + count) * 3
+    f.select(pos, pos)
+    .Some((a << 32) | b)
+}
+
+fn send_text(kind: u64, id: u64, range: u64, move value: str) needs { Vault } {
+    let bytes = std.text.into_bytes(move value)
+    Vault.event(kind, id, range, bytes.view_of())
+    bytes.zeroize()
+}
+
+fn insert_rows(mut ed: Editor, i: u64, text: str) -> ui.Id {
+    let parts = text.replace("\r\n","\n").split("\n")
+    if parts.len() < 2 { return ui.Id.none() }
+    let f = ed.lines[i]
+    let a = f.value[0..f.selection.start()].clone()
+    let b = f.value[f.selection.end()..f.value.len].clone()
+    let result = []
+    let next = i + parts.len() - 1
+    for j in 0..ed.lines.len() {
+        if j != i {
+            result.push(std.mem.replace(mut ed.lines[j], ui.TextField {}))
+            continue
+        }
+        for k in 0..parts.len() {
+            if k == 0 { result.push(exact_line("${a}${parts[k]}")) }
+            else if k == parts.len() - 1 {
+                let field = exact_line("${parts[k]}${b}")
+                field.select(parts[k].len, parts[k].len)
+                result.push(move field)
+            } else { result.push(exact_line(parts[k])) }
+        }
+    }
+    ed.lines = move result
+    ed.path.child("${next}")
+}
+
+/// Preserve the grapheme column across lines, including emoji sequences.
+/// Clicking the blank area below the last line moves to the end of the note.
+fn move_line(mut ed: Editor, from: u64, to: u64) -> ui.Id {
+    if from >= ed.lines.len() || to >= ed.lines.len() { return ui.Id.none() }
+    let pos = ed.lines[to].value.len
+    if from != to {
+        let f = ed.lines[from]
+        let column = f.value[0..f.selection.caret].grapheme_count()
+        pos = 0
+        for _i in 0..column {
+            if pos >= ed.lines[to].value.len { break }
+            pos = ed.lines[to].value.next_grapheme(pos)
+        }
+    }
+    ed.lines[to].select(pos,pos)
+    ed.path.child("${to}")
+}
+
+fn join_rows(mut ed: Editor, i: u64) -> ui.Id {
+    if i == 0 || i >= ed.lines.len() { return ui.Id.none() }
+    let row = ed.lines.remove(i) ?? ui.TextField {}
+    let prev = i - 1
+    let at = ed.lines[prev].value.len
+    let joined = "${ed.lines[prev].value}${row.value}"
+    let rev = ed.lines[prev].rev
+    ed.lines[prev] = exact_line(joined)
+    ed.lines[prev].rev = rev + 1
+    ed.lines[prev].select(at,at)
+    ed.path.child("${prev}")
+}
+
+fn edit(mut s: State, id: u64, row: u64, move change: ui.FieldChange) needs { Vault } {
+    let .Some(i) = s.editors.find_index(|e| e.id == id) else { return }
+    if row >= s.editors[i].lines.len() { return }
+    if s.editors[i].lines[row].read_only { return }
+    if s.editors[i].secret {
+        if masked_edit(mut s.editors[i].lines[row], change) is .Some(range) {
+            send_text(11, id, range, move change.text)
+        } else { change.text.zeroize() }
+        return
+    }
+    if s.editors[i].revealed {
+        let changed = revealed_edit(mut s.editors[i].lines[row], change)
+        change.text.zeroize()
+        if changed { send_text(3, id, 0, s.editors[i].value()) }
+        return
+    }
+    if s.editors[i].notes && change.text.contains("\n") {
+        if change.basis is .Some(rev) && rev != s.editors[i].lines[row].rev { return }
+        s.editors[i].lines[row].select(change.selection.anchor,change.selection.caret)
+        s.request = insert_rows(mut s.editors[i], row, change.text)
+    } else {
+        let result = s.editors[i].lines[row].apply_change(change)
+        if !(result is .Changed) { return }
+    }
+    send_text(3, id, 0, s.editors[i].value())
+}

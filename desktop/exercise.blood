@@ -1,0 +1,122 @@
+namespace bloodwarden
+
+/// Runs only in the synthetic fixture. Each step uses the actual rendered
+/// geometry and input handlers and verifies a change in the next Rust scene.
+fn qa_frame(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window) needs { Vault, ui.WindowHost } {
+    for _ in 0u64..3u64 {
+        let status = Vault.tick(Vault.get(0,33), Vault.get(0,34), Vault.get(0,22))
+        if status == 1 { refresh(mut s); scene.invalidate() }
+        let _ = scene.step_host_with(s,mut win,draw)
+        if restore(mut s,mut scene,status == 1) {
+            scene.invalidate()
+            let _ = scene.step_host_with(s,mut win,draw)
+        }
+        observe(mut s,mut scene,true)
+    }
+}
+
+fn qa_input(mut s: State, mut scene: ui.Scene<Msg>, ev: ui.Input) needs { Vault } {
+    scene.input_with(mut s,ev,draw,
+        |mut state, move msg, move cmds| on(mut state,move msg,move cmds))
+    sync_caret(mut s,mut scene)
+}
+
+fn qa_has(s: State, label: str) -> bool {
+    for n in s.items {
+        if n.label == label || n.text == label { return true }
+    }
+    false
+}
+
+fn qa_click(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window, label: str) -> bool needs { Vault, ui.WindowHost } {
+    let x = -1.0f32
+    let y = -1.0f32
+    for n in s.items {
+        if n.has(DISABLED) || (n.label != label && n.text != label) { continue }
+        if scene.rect_of(n.path) is .Some(r) && r.w > 0.0 && r.h > 0.0 {
+            x = r.x + r.w * 0.5
+            y = r.y + r.h * 0.5
+            break
+        }
+    }
+    if x < 0.0 || y < 0.0 || x >= scene.slab.v.vw || y >= scene.slab.v.vh { return false }
+    qa_input(mut s,mut scene,.Move { x,y })
+    qa_input(mut s,mut scene,.Down { x,y })
+    qa_input(mut s,mut scene,.Up { x,y })
+    qa_frame(mut s,mut scene,mut win)
+    true
+}
+
+fn qa_chord(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window, code: u64, mods: u64) needs { Vault, ui.WindowHost } {
+    signal(13,code,mods)
+    qa_frame(mut s,mut scene,mut win)
+}
+
+fn exercise(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window) -> u8 needs { Vault, ui.WindowHost } {
+    // Exit codes are stable locations for the smoke-test runner.
+    qa_frame(mut s,mut scene,mut win)
+    if !qa_has(s,"GitHub") || !qa_has(s,"14 results") { return 10u8 }
+    if !qa_click(mut s,mut scene,mut win,"Favorites") || !qa_has(s,"3 results") { return 11u8 }
+    if !qa_click(mut s,mut scene,mut win,"All items") || !qa_has(s,"14 results") { return 12u8 }
+    if !qa_click(mut s,mut scene,mut win,"GitLab") || !qa_has(s,"gitlab.com") { return 13u8 }
+    if !qa_click(mut s,mut scene,mut win,"Show sensitive fields") || !qa_has(s,"Hide sensitive fields") { return 14u8 }
+    if !qa_click(mut s,mut scene,mut win,"GitHub") || !qa_has(s,"Show sensitive fields") { return 15u8 }
+    if !qa_click(mut s,mut scene,mut win,"Reverse order") || !qa_has(s,"Z – A") { return 16u8 }
+    qa_chord(mut s,mut scene,mut win,102,1)
+    qa_input(mut s,mut scene,.Commit { text:"has:otp" })
+    qa_frame(mut s,mut scene,mut win)
+    if !qa_has(s,"3 results") { return 17u8 }
+    if !qa_click(mut s,mut scene,mut win,"Clear") || !qa_has(s,"14 results") { return 18u8 }
+
+    if !qa_click(mut s,mut scene,mut win,"New item") || !qa_has(s,"New Secure Note") { return 20u8 }
+    if !qa_click(mut s,mut scene,mut win,"New Secure Note") || !qa_has(s,"Save") { return 21u8 }
+    qa_input(mut s,mut scene,.Commit { text:"Sample 筆記" })
+    qa_frame(mut s,mut scene,mut win)
+    if !s.editors.any(|ed| ed.lines[0].value == "Sample 筆記") { return 22u8 }
+    if !qa_click(mut s,mut scene,mut win,"Cancel") || qa_has(s,"Save") { return 23u8 }
+    // Reverse order puts the next target below the fold on 960x640.
+    qa_input(mut s,mut scene,.Wheel { x:340.0,y:340.0,dy:236.0 })
+    qa_frame(mut s,mut scene,mut win)
+    if !qa_click(mut s,mut scene,mut win,"GitHub") { return 19u8 }
+    if !qa_click(mut s,mut scene,mut win,"Edit") || !qa_has(s,"Add website") { return 24u8 }
+    if !qa_click(mut s,mut scene,mut win,"Show password") || !qa_has(s,"Hide password") { return 25u8 }
+    if !qa_click(mut s,mut scene,mut win,"Hide password") || qa_has(s,"Hide password") { return 26u8 }
+    if !qa_click(mut s,mut scene,mut win,"No folder") && !qa_click(mut s,mut scene,mut win,"Engineering/Cloud") { return 27u8 }
+    if s.layers.len() < 2 { return 28u8 }
+    qa_chord(mut s,mut scene,mut win,107,1)
+    if !qa_has(s,"Save") || qa_has(s,"Command palette") { return 38u8 }
+    qa_chord(mut s,mut scene,mut win,27,0)
+    if !qa_has(s,"Save") { return 29u8 }
+    qa_chord(mut s,mut scene,mut win,27,0)
+    if qa_has(s,"Save") { return 30u8 }
+
+    if !qa_click(mut s,mut scene,mut win,"Verification codes") || !qa_has(s,"All codes") { return 31u8 }
+    if !qa_click(mut s,mut scene,mut win,"Password health") || !qa_has(s,"Check for breaches") { return 32u8 }
+    if !qa_click(mut s,mut scene,mut win,"Generator") || !qa_has(s,"Regenerate") { return 33u8 }
+    if !qa_click(mut s,mut scene,mut win,"PIN") || !s.items.any(|n| n.kind == SLIDER) { return 34u8 }
+    if !qa_click(mut s,mut scene,mut win,"Passphrase") || !qa_has(s,"Space") && !qa_has(s,"–") { return 35u8 }
+    if !qa_click(mut s,mut scene,mut win,"Username") || s.items.any(|n| n.kind == SLIDER) { return 36u8 }
+    if !qa_click(mut s,mut scene,mut win,"All items") || !qa_has(s,"GitHub") { return 37u8 }
+
+    qa_chord(mut s,mut scene,mut win,44,1)
+    if !qa_has(s,"General") { return 40u8 }
+    for pane in ["Accounts","Security","Shortcuts","Server","Browser","License"] {
+        if !qa_click(mut s,mut scene,mut win,pane) || !s.items.any(|n| n.text == pane && n.size >= 19.0) { return 39u8 }
+    }
+    if !qa_click(mut s,mut scene,mut win,"Developer") || !qa_has(s,"Install cw") { return 41u8 }
+    if !qa_click(mut s,mut scene,mut win,"About") || !qa_has(s,"Source code") { return 42u8 }
+    if !qa_click(mut s,mut scene,mut win,"Close settings") || !qa_has(s,"All items") { return 43u8 }
+    qa_chord(mut s,mut scene,mut win,107,1)
+    if !qa_has(s,"Command palette") { return 44u8 }
+    qa_input(mut s,mut scene,.Commit {text:"GitHub"})
+    qa_frame(mut s,mut scene,mut win)
+    if !qa_has(s,"GitHub") { return 45u8 }
+    qa_chord(mut s,mut scene,mut win,27,0)
+    if !qa_has(s,"All items") { return 46u8 }
+    qa_chord(mut s,mut scene,mut win,108,1)
+    if qa_has(s,"GitHub") || !qa_has(s,"Master password") { return 47u8 }
+    qa_input(mut s,mut scene,.Commit { text:"例🌱" })
+    qa_frame(mut s,mut scene,mut win)
+    if !s.editors.any(|ed| ed.secret && ed.lines[0].value == "••") { return 48u8 }
+    0u8
+}

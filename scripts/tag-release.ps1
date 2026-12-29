@@ -19,8 +19,9 @@ foreach ($previous in (git tag --list 'v*')) {
     }
 }
 if ((Get-Content extension/manifest.json -Raw | ConvertFrom-Json).version -ne $Version -or
+    (Get-Content desktop/package.blood -Raw) -cnotmatch ('(?m)^\s*version:\s*"' + [regex]::Escape($Version) + '"\s*$') -or
     (cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json).packages[0].version -ne $Version) {
-    throw 'Set matching Cargo and extension versions before tagging.'
+    throw 'Set matching Cargo, Blood and extension versions before tagging.'
 }
 git ls-files --error-unmatch -- $NotesFile | Out-Null
 if (!(Get-Content -Raw -LiteralPath $NotesFile).Trim()) { throw 'Release notes are empty.' }

@@ -37,10 +37,12 @@ if ($Task -in 'Test','Run') {
     try {
         if ($Task -eq 'Test') {
             & $cargo test --locked --release -- --include-ignored --test-threads=1
+            if ($LASTEXITCODE -ne 0) { throw "Cargo tests failed with code $LASTEXITCODE" }
+            & ./scripts/build.ps1 -Test
         } else {
-            & $cargo run --locked --release
+            & ./scripts/build.ps1
+            & ./target/release/Bloodwarden.exe
         }
-        if ($LASTEXITCODE -ne 0) { throw "Cargo failed with code $LASTEXITCODE" }
     } finally {
         Pop-Location
     }

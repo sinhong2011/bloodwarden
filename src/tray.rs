@@ -16,7 +16,7 @@ use windows_sys::Win32::{
 };
 thread_local! {
     static HOVER:RefCell<Option<(std::time::Instant,crate::autotype::Window)>>=const{RefCell::new(None)};
-    static STATE:RefCell<Option<(mpsc::Sender<Event>,cpui::Waker,u32)>>=const{RefCell::new(None)};
+    static STATE:RefCell<Option<(mpsc::Sender<Event>,crate::blood::Waker,u32)>>=const{RefCell::new(None)};
 }
 const REBIND: u32 = WM_APP + 2;
 type BindingRequest = (usize, Combo);
@@ -60,7 +60,7 @@ fn notify(hwnd: HWND, action: u32) -> bool {
         uCallbackMessage: CALLBACK,
         ..Default::default()
     };
-    let tip = wide("Cwarden");
+    let tip = wide("Bloodwarden");
     data.szTip[..tip.len()].copy_from_slice(&tip);
     // Request the system tray size directly to avoid a second resample by Explorer.
     unsafe {
@@ -89,13 +89,13 @@ fn dispatch(cmd: Command) {
 fn menu(hwnd: HWND) {
     use crate::lang::tr;
     let labels = [
-        ("顯示 Cwarden", Command::Show),
+        ("顯示 Bloodwarden", Command::Show),
         ("命令面板", Command::Palette),
         ("立即同步", Command::Sync),
         ("鎖定所有保險庫", Command::Lock),
         ("複製新密碼", Command::Generate),
         ("隱藏到系統匣", Command::Hide),
-        ("結束 Cwarden", Command::Quit),
+        ("結束 Bloodwarden", Command::Quit),
     ];
     // Popup and owner are both created on this thread and live through TrackPopupMenu.
     unsafe {
@@ -238,12 +238,12 @@ impl Tray {
         }
         unsafe { SendMessageW(self.0 as HWND, REBIND, 0, 0) != 0 }
     }
-    pub fn start(tx: mpsc::Sender<Event>, wake: cpui::Waker) -> Option<Self> {
+    pub fn start(tx: mpsc::Sender<Event>, wake: crate::blood::Waker) -> Option<Self> {
         let (send, requests) = mpsc::channel();
         let (ready, rx) = mpsc::sync_channel(1);
         // The hidden owner receives Explorer's TaskbarCreated broadcast on restart.
         std::thread::spawn(move || unsafe {
-            let class = wide("Cwarden.Tray");
+            let class = wide("Bloodwarden.Tray");
             let instance = GetModuleHandleW(null());
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(window),

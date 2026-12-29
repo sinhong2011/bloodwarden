@@ -1,0 +1,254 @@
+namespace bloodwarden
+
+/// Face 7 is reserved for system symbols and is reset to face 0 for
+/// application text by the Windows host. Bind a public DirectWrite slot.
+fn register_icons(mut window: ui.Window) needs { ui.WindowHost } {
+    if !window.font(ui.FACE_USER,"Segoe Fluent Icons",ui.FACE_REGULAR) {
+        let _ = window.font(ui.FACE_USER,"Segoe MDL2 Assets",ui.FACE_REGULAR)
+    }
+}
+
+fn dimension(value: u64) -> ui.Sizing {
+    if value == FILL { .Fill } else if value == 0 { .Hug } else { .Fixed(value.to_f32()) }
+}
+
+fn rgba(value: u64) -> ui.Color {
+    ui.Color.from_rgb((value >> 8).to_u32(), (value & 255).to_f32() / 255.0)
+}
+
+fn color(value: u64) -> Option<ui.Color> {
+    if (value & 255) == 0 { .None } else { .Some(rgba(value)) }
+}
+
+fn style(n: Widget, dark: bool) -> ui.Style {
+    let face = if n.kind == ICON { ui.FACE_USER } else if n.has(MONO) { ui.FACE_MONO }
+        else if n.has(BOLD) { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let align: ui.TextAlign = if n.has(RIGHT) { .Right }
+        else if n.kind == ICON || n.has(JUSTIFY) || (n.kind == LABEL && n.has(CENTER)) { .Center } else { .Left }
+    let ink = color(n.fg) ?? ui.Color.from_rgb(if dark {0xf6f7fa} else {0x20242a}, 1.0)
+    let bg = color(n.bg)
+    let active = (n.kind == BUTTON || n.has(ACTION) || n.has(SPLITTER)) && !n.has(DISABLED)
+    let hover = if n.has(SPLITTER) { ui.Color.from_rgb(if dark { 0xf48098 } else { 0xad2145 },0.68) }
+        else if bg is .Some(b) { b.mix_srgb(ink,0.10) } else { ink.with_alpha(0.09) }
+    let down = if bg is .Some(b) { b.mix_srgb(ink,0.18) } else { ink.with_alpha(0.16) }
+    let size = if n.size > 0.0 { n.size } else { 14.0 }
+    let font = ui.Font.aligned(if n.kind == ICON { std.f32.min(n.w.to_f32() - 0.5,size) } else { size }, face, align)
+    ui.Style {
+        font, color:.Some(ink), text_align:.Some(align)
+        text_trim:if n.has(CLIP) && !n.has(WRAP) { .Cap } else { .None }
+        bg: if n.kind == BUTTON && bg is .None { .Some(ui.Color.clear()) } else { bg }
+        hover_bg:if active { .Some(hover) } else { .None }
+        pressed_bg:if active { .Some(down) } else { .None }
+        radius:n.radius, border_w:n.border_w, border:color(n.border)
+        opacity:if n.has(DISABLED) { 0.48 } else { 1.0 }
+        pad:n.pad
+        clip_children: n.has(CLIP) || n.kind == SCROLL
+        transition: if active { .Inherit } else { .Snap }
+    }
+}
+
+fn layout(n: Widget, st: ui.StyleId) -> ui.Box {
+    ui.Box {
+        w:dimension(n.w), h:dimension(n.h), gap:n.gap, pad:n.pad
+        align: if n.has(CENTER) { .Center } else { .Start }
+        justify: if n.has(JUSTIFY) { .Center } else { .Start }
+        style:st
+    }
+}
+
+fn timer(mut v: ui.View<Msg>, n: Widget) {
+    let w = n.w.to_f32()
+    let h = n.h.to_f32()
+    let r = std.f32.max(1.0, std.f32.min(w,h) * 0.5 - 3.0)
+    let mid = ui.canvas.Pt { x:w*0.5, y:h*0.5 }
+    let fg = rgba(n.fg)
+    let bg = rgba(n.bg)
+    let fraction = std.f32.clamp(n.value.to_f32() / 1000.0, 0.0, 1.0)
+    v.canvas_static(n.key, ui.Size { w, h }) { mut c =>
+        let start = -1.5707963f32
+        let sweep = 6.2831853f32
+        c.arc(mid, r, start, start + sweep, ui.canvas.StrokeStyle { ink:bg, width:3.0 })
+        if fraction > 0.0 {
+            c.arc(mid, r, start, start + sweep * fraction, ui.canvas.StrokeStyle { ink:fg, width:3.0, caps:ui.CAP_ROUND })
+        }
+    }
+    v.describe_range(n.value.to_f32(), 0.0, 1000.0)
+}
+
+fn button(mut v: ui.View<Msg>, n: Widget, st: ui.StyleId, dark: bool) {
+    let action: Msg = if n.has(DISABLED) { .Ignore } else { .Click(n.id) }
+    if (n.check == 1 || n.check == 2) && n.text.is_empty() {
+        // A switch beside a separate title must not take half of the row.
+        // The track remains a single labeled keyboard and screen-reader target.
+        let checked = n.check == 2
+        let owner = n.path.child("action")
+        let track = v.style(ui.Style {
+            bg:.Some(if checked { ui.Color.from_rgb(if dark { 0xf48098 } else { 0xad2145 },1.0) } else { rgba(n.fg).with_alpha(0.24) })
+            corners:.Capsule, focus_for:owner
+        })
+        let knob = v.style(ui.Style {
+            bg:.Some(ui.Color.from_rgb(0xffffff,1.0)), corners:.Circle
+            shadow_blur:2.0, shadow_alpha:0.20, shadow_dy:1.0
+        })
+        let hit = v.style(ui.Style { bg:.Some(ui.Color.clear()), pad:ui.Insets.zero() })
+        v.stack(n.key, ui.Box { w:.Fixed(38.0), h:.Fixed(26.0) }) { mut v =>
+            v.button_box("action", "", .Fill,.Fill,hit,move action)
+            v.describe_label(n.name())
+            v.describe_switch(checked)
+            if n.has(DISABLED) { v.describe(ui.DISABLED,"") }
+            v.row("rail",ui.Box { h:.Fill, align:.Center }) { mut v =>
+                v.decorative()
+                v.row("track",ui.Box {
+                    w:.Fixed(38.0),h:.Fixed(22.0),style:track,pad:ui.Insets.all(3.0)
+                    justify:if checked { .End } else { .Start }
+                }) { mut v =>
+                    v.rect("thumb",ui.Box { w:.Fixed(16.0),h:.Fixed(16.0),style:knob })
+                }
+            }
+        }
+    } else if n.check == 1 || n.check == 2 {
+        ui.kit.switch_compact(mut v, n.key, n.text, n.check == 2, move action, if dark { .Dark } else { .Light })
+    } else if n.check == 3 || n.check == 4 {
+        ui.kit.checkbox(mut v, n.key, n.text, if n.check == 4 { .Checked } else { .Unchecked }, move action, if dark { .Dark } else { .Light })
+    } else {
+        let appearance = v.lookup_style(st)
+        let label = v.style(ui.Style { font:appearance.font, color:appearance.color })
+        let box = layout(n,st)
+        v.row(n.key,ui.Box { align:.Center, ..box }) { mut v =>
+            v.text("label",n.text,label)
+        }
+        v.on_click(move action)
+        v.describe_label(n.name())
+        v.describe_click_label(n.name())
+    }
+    if n.has(DISABLED) { v.describe(ui.DISABLED, "") }
+}
+
+fn content(mut v: ui.View<Msg>, s: State, first: u64, end: u64) {
+    let i = first
+    while i < end && i < s.items.len() {
+        let n = s.items[i]
+        if n.kind != OVERLAY { render(mut v, s, n) }
+        i = n.end
+    }
+}
+
+fn render(mut v: ui.View<Msg>, s: State, n: Widget) {
+    let id = n.id
+    let appearance = style(n,s.dark)
+    if n.input_id != 0 && s.focus == n.input_id && n.border_w > 0.0 {
+        appearance.border_w = 1.5
+        appearance.border = .Some(ui.Color.from_rgb(if s.dark {0xf48098} else {0xad2145},1.0))
+    }
+    let st = v.style(appearance)
+    let box = layout(n,st)
+    if n.kind == ROW || n.kind == COLUMN || n.kind == SCROLL {
+        let group = if n.kind == ROW { v.open_row(n.key, box) }
+            else if n.kind == SCROLL { v.open_scroll(n.key, box) }
+            else { v.open_col(n.key, box) }
+        content(mut v, s, n.index + 1, n.end)
+        v.end(move group)
+    } else if n.kind == LABEL || n.kind == ICON {
+        v.text_box(n.key, n.text, dimension(n.w), dimension(n.h), st)
+        if n.kind == ICON && !n.has(ACTION) { v.decorative() }
+        if n.kind == LABEL && n.size >= 19.0 && n.has(BOLD) { v.describe_heading() }
+    } else if n.kind == BUTTON {
+        button(mut v, n, st, s.dark)
+    } else if n.kind == INPUT || n.kind == NOTES {
+        field_view(mut v,s,n,appearance)
+    } else if n.kind == SLIDER {
+        // The host normalizes every range to 0..1000. A default 1% key step
+        // rounds to zero words or PIN digits on short integer ranges.
+        let spec = ui.kit.SliderSpec {
+            max:1000.0, step:if n.steps == 0 { 0.0 } else { 1000.0 / n.steps.to_f32() }
+            width:if n.w == FILL { 180.0 } else { n.w.to_f32() }, disabled:n.has(DISABLED)
+        }
+        ui.kit.slider(mut v, n.key, n.name(), n.value.to_f32(), spec,
+            if s.dark { .Dark } else { .Light }, |value| Msg.Slide(id,value))
+    } else if n.kind == RING {
+        timer(mut v,n)
+    } else if n.kind == BRAND {
+        let side = n.w.to_f32()
+        v.image(n.key,ui.Size { w:side, h:side },s.logo)
+        v.describe_image("Bloodwarden")
+    } else if n.kind == SPACER {
+        v.spacer(n.key,box.w,box.h)
+    } else if n.kind == RULE {
+        v.rect(n.key, box)
+    } else {
+        return
+    }
+    if n.has(DISABLED) { return }
+    if n.has(ACTION) && n.kind != BUTTON {
+        v.on_click(.Click(id))
+        if !n.name().is_empty() { v.describe_click_label(n.name()) }
+    }
+    if n.has(CONTEXT) { v.on_right_click(.Menu(id)) }
+    if n.has(SPLITTER) { v.on_drag(|ev| .Some(Msg.Drag(id, ev))) }
+}
+
+fn overlay(mut v: ui.View<Msg>, s: State, n: Widget) {
+    let id = n.id
+    let x = std.f32.max(0.0,n.x)
+    let y = std.f32.max(0.0,n.y)
+    let shell = v.style(ui.Style {
+        overlay:true, blocks_input:n.backdrop > 0
+        bg: if n.backdrop == 2 { .Some(ui.Color.from_rgb(0x080c16,0.38)) } else { .None }
+    })
+    v.stack("layer${id}", ui.Box { h:.Fill, style:shell }) { mut v =>
+        if n.backdrop == 1 {
+            v.rect("outside", ui.Box { h:.Fill })
+            v.on_click(.Click(id))
+            v.decorative()
+        }
+        let panel = style(n,s.dark)
+        let floating = v.style(ui.Style {
+            overlay:true, blocks_input:n.backdrop > 0
+            shadow_blur: if n.backdrop > 0 { 16.0 } else { 0.0 }
+            shadow_dy: 4.0, shadow_alpha:0.19
+            ..panel
+        })
+        let box = layout(n,floating)
+        v.col("position", ui.Box {
+            h:.Fill, pad:ui.Insets { left:x,top:y }
+            align: if n.x < 0.0 { .Center } else { .Start }
+            justify: if n.y < 0.0 { .Center } else { .Start }
+        }) { mut v =>
+            let group = if n.scrollable { v.open_scroll(n.key,box) } else { v.open_col(n.key,box) }
+            if n.backdrop == 2 { v.describe_dialog() }
+            content(mut v,s,n.index + 1,n.end)
+            v.end(move group)
+        }
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    // A full-window scrim blocks pointer hits. Explicitly disable the covered
+    // scopes too, so Tab and keyboard activation cannot reach hidden controls.
+    let active = Option<u64>.None
+    for index in s.layers {
+        if s.items[index].backdrop != 0 { active = .Some(index) }
+    }
+    v.stack("bloodwarden", ui.Box { h:.Fill }) { mut v =>
+        v.col("body",ui.Box { h:.Fill }) { mut v =>
+            if active is .Some { v.describe(ui.DISABLED,"") }
+            content(mut v,s,0,s.items.len())
+        }
+        for index in s.layers {
+            overlay(mut v,s,s.items[index])
+            if active is .Some(front) && index < front { v.describe(ui.DISABLED,"") }
+        }
+        if s.tip_visible && s.hover != 0 {
+            for n in s.items {
+                if n.id == s.hover && !n.tip.is_empty() {
+                    let pad = ui.Insets { left:s.tip_x, top:s.tip_y }
+                    let style = v.style(ui.Style { overlay:true, blocks_input:false })
+                    v.col("hint", ui.Box { h:.Fill, pad, style }) { mut v =>
+                        ui.kit.tooltip(mut v, "tooltip", n.tip, if s.dark { .Dark } else { .Light })
+                    }
+                    break
+                }
+            }
+        }
+    }
+}

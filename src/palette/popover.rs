@@ -54,7 +54,7 @@ fn icon(ui: &mut Ui<'_>, symbol: I, label: &str) -> bool {
         .clicked()
 }
 
-impl Cwarden {
+impl Bloodwarden {
     pub(super) fn panel_unlock(&mut self, ui: &mut Ui<'_>, mut p: Palette) {
         let busy = self.pending.is_some();
         if ui.take_key(Key::Escape) {
@@ -117,7 +117,7 @@ impl Cwarden {
                     .bg(graphite::strong(t))
                     .children(|ui| {
                         ui.icon(I::LockKeyhole)
-                            .size(16)
+                            .square(16)
                             .text_color(t.muted_foreground);
                         submit = ui
                             .text_input(&mut p.unlock.password)
@@ -267,7 +267,7 @@ impl Cwarden {
                     .children(|ui| {
                         chrome::account_avatar(ui, &name, 34);
                         ui.column().w_fill().gap(1).children(|ui| {
-                            ui.text(if live { &name } else { "Cwarden" })
+                            ui.text(if live { &name } else { "Bloodwarden" })
                                 .font_semibold()
                                 .w_fill()
                                 .truncate();
@@ -295,7 +295,7 @@ impl Cwarden {
                         .rounded(18)
                         .bg(graphite::strong(t))
                         .children(|ui| {
-                            ui.icon(I::Search).size(15).text_color(t.muted_foreground);
+                            ui.icon(I::Search).square(15).text_color(t.muted_foreground);
                             if ui
                                 .text_input(&mut p.query)
                                 .w_fill()
@@ -361,7 +361,7 @@ impl Cwarden {
                                 .muted()
                                 .text_sm()
                                 .w_fill()
-                                .text_align(cpui::Align::Center);
+                                .text_align(crate::blood::Align::Center);
                             ui.spacer();
                         }
                         for (n, (_, i)) in items
@@ -470,12 +470,12 @@ impl Cwarden {
                             .bg(graphite::panel(t))
                             .hover(|s| s.bg(t.selection))
                             .children_with_response(|ui| {
-                                ui.icon(I::Terminal).size(15);
+                                ui.icon(I::Terminal).square(15);
                                 ui.text("SSH Agent").text_sm().font_medium();
                                 ui.spacer();
                                 ui.text(status).text_sm().muted();
                                 ui.icon(I::ChevronRight)
-                                    .size(14)
+                                    .square(14)
                                     .text_color(t.muted_foreground);
                             });
                         if hit.clicked() {
@@ -513,13 +513,13 @@ impl Cwarden {
                     } else {
                         ui.spacer();
                     }
-                    if icon(ui, I::WindowRestore, "顯示 Cwarden") {
+                    if icon(ui, I::WindowRestore, "顯示 Bloodwarden") {
                         chosen = Some(Target::Resume);
                     }
                     if live && icon(ui, I::Gear, "設定") {
                         chosen = Some(Target::Settings);
                     }
-                    if icon(ui, I::Power, "結束 Cwarden") {
+                    if icon(ui, I::Power, "結束 Bloodwarden") {
                         chosen = Some(Target::Quit);
                     }
                 });

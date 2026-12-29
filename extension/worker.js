@@ -1,4 +1,6 @@
 const localize = (zh, en) => chrome.i18n?.getUILanguage()?.toLowerCase().startsWith("en") ? en : zh;
+// Preserve the registered host ID when upgrading an existing browser profile.
+const nativeHost = "com.cwarden.bridge";
 
 // Runs only in the top-level document after a toolbar click. No storage.
 function loginForm(href, credentials) {
@@ -44,7 +46,7 @@ async function fill(tab) {
     target: {tabId}, func: loginForm, args: [url.href, null]
   });
   if (!probe?.result || !probe.documentId || probe.frameId !== 0) throw Error();
-  const answer = await chrome.runtime.sendNativeMessage("com.cwarden.bridge", {origin: url.origin, page: url.href});
+  const answer = await chrome.runtime.sendNativeMessage(nativeHost, {origin: url.origin, page: url.href});
   if (answer?.origin !== url.origin || !answer.password) throw Error();
   const now = await chrome.tabs.get(tabId);
   if (!now.active || now.url !== url.href) throw Error();
@@ -67,7 +69,7 @@ async function openPicker(tab) {
   await chrome.scripting.executeScript({target,files:["fields.js"]});
   const [opened]=await chrome.scripting.executeScript({
     target, args:[tab.url,persistent],
-    func:(url,persist)=>location.href===url && globalThis.cwardenFields?.open(url,persist)
+    func:(url,persist)=>location.href===url && globalThis.bloodwardenFields?.open(url,persist)
   });
   return opened?.result===true;
 }
@@ -83,7 +85,7 @@ chrome.action.onClicked.addListener(async tab => {
       await status("",localize("在欄位選擇登入資料，右鍵可在此網站持續啟用","Choose a login. Right-click to enable on this site."));
       return;
     }
-    await status("…", localize("請在 Cwarden 確認網站與帳號","Confirm the site and login in Cwarden"));
+    await status("…", localize("請在 Bloodwarden 確認網站與帳號","Confirm the site and login in Bloodwarden"));
     await fill(tab);
     await status("✓", localize("已填入，請自行確認後送出","Filled. Review before submitting."));
   } catch {
@@ -97,7 +99,7 @@ function armPasskey(href, eventName) {
   const valid = () => window.top === window && isSecureContext &&
     location.href === href && document.visibilityState === "visible";
   const api = navigator.credentials;
-  const marker = Symbol.for("Cwarden.pending");
+  const marker = Symbol.for("Bloodwarden.pending");
   if (!valid() || !api || api[marker]) return null;
   const encode = value => {
     const bytes = ArrayBuffer.isView(value)
@@ -171,7 +173,7 @@ function armPasskey(href, eventName) {
               signal?.removeEventListener("abort", cancel);
               window.removeEventListener(eventName,receive);
               if (valid() && value) resolve(value);
-              else reject(signal?.reason ?? new DOMException("Cwarden cancelled", "NotAllowedError"));
+              else reject(signal?.reason ?? new DOMException("Bloodwarden cancelled", "NotAllowedError"));
             }
             const timeout = setTimeout(cancel, Math.min(pk.timeout || 95000,95000));
             signal?.addEventListener("abort",cancel,{once:true});
@@ -198,7 +200,7 @@ async function passkey(tab) {
   const url = new URL(tab.url);
   if (url.protocol !== "https:" || url.username || url.password || !tab.active) throw Error();
   const tabId = tab.id;
-  const name = "cwarden-" + crypto.randomUUID();
+  const name = "bloodwarden-" + crypto.randomUUID();
   const [probe] = await chrome.scripting.executeScript({
     target:{tabId}, world:"MAIN", func:armPasskey, args:[url.href,name]
   });
@@ -211,7 +213,7 @@ async function passkey(tab) {
   try {
     await check();
     if (typeof probe.result.create !== "boolean" || JSON.stringify(probe.result).length > 60000) throw Error();
-    const answer = await chrome.runtime.sendNativeMessage("com.cwarden.bridge",
+    const answer = await chrome.runtime.sendNativeMessage(nativeHost,
       {origin:url.origin, passkey:probe.result});
     await check();
     if (answer?.origin !== url.origin || !answer.credential?.id) throw Error();
@@ -238,7 +240,7 @@ if (chrome.contextMenus) {
     for(const [id,title] of [["fields-on",localize("在此網站啟用欄位填入與儲存提示","Enable inline fill and save prompts on this site")],["fields-off",localize("在此網站停用欄位填入與儲存提示","Disable inline fill and save prompts on this site")]]){
       chrome.contextMenus.create({id,title,contexts:["page","link","selection","editable","action"],documentUrlPatterns:["https://*/*"]});
     }
-    chrome.contextMenus.create({id:"passkey", title:localize("本頁使用 Cwarden 通行金鑰","Use a Cwarden passkey on this page"),
+    chrome.contextMenus.create({id:"passkey", title:localize("本頁使用 Bloodwarden 通行金鑰","Use a Bloodwarden passkey on this page"),
       contexts:["page","link","selection","editable","action"], documentUrlPatterns:["https://*/*"]});
   });
   chrome.contextMenus.onClicked.addListener(async (info,tab)=>{
@@ -305,7 +307,7 @@ function syncSites(attach=false) {
         const target={tabId:tab.id,documentIds:[probe.documentId]};
         await chrome.scripting.executeScript({target,files:["fields.js"]});
         await chrome.scripting.executeScript({target,func:()=>{
-          if(globalThis.cwardenFields)globalThis.cwardenFields.temporary=null;
+          if(globalThis.bloodwardenFields)globalThis.bloodwardenFields.temporary=null;
         }});
       }));
     }
@@ -328,7 +330,7 @@ async function siteAccess(tab,enable) {
   if (now.active && now.url === tab.url) {
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:["fields.js"]});
     await chrome.scripting.executeScript({target:{tabId:tab.id},args:[tab.url],
-      func:url=>location.href===url && globalThis.cwardenFields?.open(url,true)});
+      func:url=>location.href===url && globalThis.bloodwardenFields?.open(url,true)});
   }
 }
 async function revokeSites(origins) {
@@ -358,7 +360,7 @@ async function fieldRequest(message,sender) {
     const [proof]=await chrome.scripting.executeScript({
       target:{tabId:sender.tab.id,documentIds:[sender.documentId]},
       args:[sender.url],
-      func:url=>window===top && location.href===url && globalThis.cwardenFields?.temporary===url
+      func:url=>window===top && location.href===url && globalThis.bloodwardenFields?.temporary===url
     });
     return proof?.frameId===0 && proof.documentId===sender.documentId && proof.result===true;
   }
@@ -367,7 +369,7 @@ async function fieldRequest(message,sender) {
     const {username,password,change}=message;
     if (typeof username!=="string" || typeof password!=="string" || !password ||
         password.length>8192 || username.length>320 || (!username&&!change)) throw Error();
-    const reply=await chrome.runtime.sendNativeMessage("com.cwarden.bridge",
+    const reply=await chrome.runtime.sendNativeMessage(nativeHost,
       {origin,page:sender.url,save:{username,password,change:change===true}});
     return {pending:reply?.pending===true};
   }
@@ -387,7 +389,7 @@ async function fieldRequest(message,sender) {
       request.inline.token=message.token;
     }
   }
-  const answer=await chrome.runtime.sendNativeMessage("com.cwarden.bridge",request);
+  const answer=await chrome.runtime.sendNativeMessage(nativeHost,request);
   await current();
   if (answer?.origin!==origin) throw Error();
   if (["locked","busy","expired"].includes(answer.status)) return {status:answer.status};

@@ -4,10 +4,10 @@ const el=selector=>document.querySelector(selector);
 const hosts=el("#hosts"), enable=el("#enable"), note=el("#status");
 document.documentElement.lang=zh?"zh-Hant":"en";
 el("h1").textContent=t("Inline autofill","欄位自動填入");
-document.title=el("h1").textContent+" · Cwarden";
+document.title=el("h1").textContent+" · Bloodwarden";
 el("#intro").textContent=t(
-  "Click a username or password field to choose a login. Cwarden can read and change HTTPS pages on the sites you allow and offer to save logins. It never submits the form.",
-  "點帳號或密碼欄即可選擇登入資料。Cwarden 可讀取及變更已允許網站的 HTTPS 頁面，並提示儲存登入資料。表單由你自行送出。");
+  "Click a username or password field to choose a login. Bloodwarden can read and change HTTPS pages on the sites you allow and offer to save logins. It never submits the form.",
+  "點帳號或密碼欄即可選擇登入資料。Bloodwarden 可讀取及變更已允許網站的 HTTPS 頁面，並提示儲存登入資料。表單由你自行送出。");
 el("label").textContent=t("Hostnames, one per line","每行輸入一個主機名稱");
 el("h2").textContent=t("Enabled in this browser profile","此瀏覽器設定檔已啟用的網站");
 enable.textContent=t("Allow sites","允許網站");

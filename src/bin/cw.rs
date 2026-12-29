@@ -10,10 +10,14 @@ use std::{
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let cmd = args.next().unwrap_or_else(|| "help".into());
-    let mut app = Command::new(env::current_exe().unwrap().with_file_name("cwarden.exe"));
+    let mut app = Command::new(
+        env::current_exe()
+            .unwrap()
+            .with_file_name("bloodwarden.exe"),
+    );
     match cmd.to_str().unwrap_or_default() {
         "help" | "--help" | "-h" => println!(
-            "cw {}\n  open [file.kdbx]       Start Cwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  run --profile NAME     Request a saved tool launch in Cwarden\n  install | uninstall    Add/remove this directory in user PATH\n  list [QUERY]           List unlocked items after Windows Hello\n  get QUERY [--field F]  Print a field (default password) after Windows Hello\n  code QUERY             Print a current verification code after Windows Hello\n  generate [--length N]  Generate a password locally (8-128)\n  generate --passphrase | --pin | --username\n  version                Print version",
+            "cw {}\n  open [file.kdbx]       Start Bloodwarden or open a local file\n  status                 Print JSON app status, without vault names\n  show | hide | palette  Show, send to tray, or open the command palette\n  sync | lock            Request a sync or lock all vaults\n  run --profile NAME     Request a saved tool launch in Bloodwarden\n  install | uninstall    Add/remove this directory in user PATH\n  list [QUERY]           List unlocked items after Windows Hello\n  get QUERY [--field F]  Print a field (default password) after Windows Hello\n  code QUERY             Print a current verification code after Windows Hello\n  generate [--length N]  Generate a password locally (8-128)\n  generate --passphrase | --pin | --username\n  version                Print version",
             env!("CARGO_PKG_VERSION")
         ),
         "version" | "--version" | "-V" => println!("{}", env!("CARGO_PKG_VERSION")),
@@ -90,7 +94,7 @@ fn main() -> ExitCode {
                 .arg(serde_json::to_string(&argv).unwrap())
                 .output()
             else {
-                eprintln!("Cwarden.exe not found");
+                eprintln!("Bloodwarden.exe not found");
                 return ExitCode::FAILURE;
             };
             let data = zeroize::Zeroizing::new(result.stdout);
@@ -160,7 +164,7 @@ fn main() -> ExitCode {
                     .args(["--cli", &request])
                     .output()
                 else {
-                    eprintln!("Cwarden.exe not found");
+                    eprintln!("Bloodwarden.exe not found");
                     return ExitCode::FAILURE;
                 };
                 if reply.status.success() {
@@ -180,13 +184,13 @@ fn main() -> ExitCode {
                 .spawn()
                 .is_err()
             {
-                eprintln!("Could not launch Cwarden");
+                eprintln!("Could not launch Bloodwarden");
                 return ExitCode::FAILURE;
             }
         }
         "show" | "hide" | "palette" | "sync" | "lock" | "status" if args.next().is_none() => {
             let Ok(r) = app.args(["--cli".as_ref(), cmd.as_os_str()]).output() else {
-                eprintln!("Cwarden.exe not found");
+                eprintln!("Bloodwarden.exe not found");
                 return ExitCode::FAILURE;
             };
             if !r.status.success() {

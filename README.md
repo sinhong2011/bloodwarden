@@ -1,21 +1,22 @@
-# Cwarden for Windows
+# Bloodwarden for Windows
 
-English · [繁體中文](README.zh-TW.md) · [Download for Windows x64](https://github.com/sinhong2011/cwarden/releases/latest) · [Release notes](docs/releases/0.10.0.md)
+English · [繁體中文](README.zh-TW.md) · [Build for Windows x64](#build-and-test) · [Published releases](https://github.com/sinhong2011/bloodwarden/releases)
 
-Cwarden is a native Windows password manager for Bitwarden, Vaultwarden and KeePass. Open a local KDBX file without a server, or sign in to a hosted vault. Search across unlocked accounts, fill logins in Chrome and Edge, and approve developer tools with Windows Hello.
+Bloodwarden is a native Windows password manager for Bitwarden, Vaultwarden and KeePass. Open a local KDBX file without a server, or sign in to a hosted vault. Search across unlocked accounts, fill logins in Chrome and Edge, and approve developer tools with Windows Hello.
 
-> **Preview software** · The Windows binaries are unsigned and Cwarden has not undergone an independent security audit. Start with a test account or a copy of your vault.
+> **Preview software** · The Windows binaries are unsigned and Bloodwarden has not undergone an independent security audit. Start with a test account or a copy of your vault.
 
-![Cwarden showing a KeePass vault with a folder sidebar, login list and GitHub account details](docs/screenshots/vault.png)
+![Bloodwarden showing a KeePass vault with a folder sidebar, login list and GitHub account details](docs/screenshots/vault.png)
 
 ## Get started
 
-1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from the [latest release](https://github.com/sinhong2011/cwarden/releases/latest). The Windows package includes the browser extension, CLI, licenses and a source archive.
-2. Compare the hash with the corresponding line in the checksum file. For version 0.10.0, run `Get-FileHash .\Cwarden-Windows-x64-0.10.0.zip -Algorithm SHA256` in PowerShell.
-3. Extract the entire ZIP to a dedicated folder and launch `Cwarden.exe`. Choose KeePass, Bitwarden US, Bitwarden EU or a self-hosted server. Use the account menu at the bottom left to add or switch vaults.
-4. Open Settings to choose English or Traditional Chinese, set the idle timeout and configure clipboard clearing. Windows Hello quick unlock lasts for the current app session. After a restart, use your master password again.
+1. [Build the Blood desktop app](#build-and-test) from this checkout. Published versions through 0.10.1 use the earlier Cwarden interface. For a packaged Bloodwarden release, check the Windows x64 ZIP with `Get-FileHash .\Bloodwarden-Windows-x64-*.zip -Algorithm SHA256`, compare it with `SHA256SUMS.txt` and extract the entire ZIP to a dedicated folder.
+2. Launch `Bloodwarden.exe`. Choose KeePass, Bitwarden US, Bitwarden EU or a self-hosted server. Use the account menu at the bottom left to add or switch vaults.
+3. Open Settings to choose English or Traditional Chinese, set the idle timeout and configure clipboard clearing. Windows Hello quick unlock lasts for the current app session. After a restart, use your master password again.
 
-**Upgrading?** Exit the old app first. If the executable moved, reconnect your browsers in Settings and check which CLI runs with `where.exe cw`. Reload the extension in each browser profile.
+**Upgrading from Cwarden?** Exit the old app first. Bloodwarden keeps the existing `%LOCALAPPDATA%\Cwarden` files, `HKCU\Software\Cwarden` preferences and KeePass field names. Reconnect Chrome and Edge in Settings to register the renamed executable, then reload the extension in each profile. The extension ID and `com.cwarden.bridge` host ID remain the same. Check `where.exe cw` if you moved the app, and update your SSH agent path to `\\.\pipe\Bloodwarden.SSH`.
+
+The vault, settings, command palette and approval prompts share one window. Closing a panel restores the previous view. If you opened the palette from the tray, closing it returns Bloodwarden to the tray.
 
 ## Work from the keyboard
 
@@ -37,17 +38,17 @@ Use `gen 24` for a password or `words 5` for a passphrase. Press Ctrl+R to regen
 
 ## Browser fill and passkeys
 
-1. Enable the Chrome and Edge connection in Cwarden Settings. This registers the desktop app as a native messaging host for the current Windows user.
+1. Enable the Chrome and Edge connection in Bloodwarden Settings. This registers the desktop app as a native messaging host for the current Windows user.
 2. In each browser, open `chrome://extensions` or `edge://extensions`, enable developer mode and load the unpacked `extension` folder. Use the toolbar button for one-time access.
-3. For inline fill, approve individual HTTPS hosts in extension options. Click a login field or press Alt+Down, then choose an account. Cwarden fills the form without submitting it. Review the site, account and destination vault before accepting a save or update prompt. A prompt alone does not confirm the site accepted the password.
+3. For inline fill, approve individual HTTPS hosts in extension options. Click a login field or press Alt+Down, then choose an account. Bloodwarden fills the form without submitting it. Review the site, account and destination vault before accepting a save or update prompt. A prompt alone does not confirm the site accepted the password.
 
 Each website on a login has its own matching rule. Default and Host require the same HTTPS host and port. Base domain can include subdomains. Prefix, Exact, Regular expression and Never let you narrow or exclude matches.
 
-For a passkey, open the page context menu and enable Cwarden for the next request. Start registration or sign-in within 60 seconds. Verify the origin and account in Cwarden, then approve with Windows Hello.
+For a passkey, open the page context menu and enable Bloodwarden for the next request. Start registration or sign-in within 60 seconds. Verify the origin and account in Bloodwarden, then approve with Windows Hello.
 
 ## Vaults and data
 
-- **KeePass** opens existing files read-only by default. KDBX 3 is read-only. Editing KDBX 4.0 and 4.1 is experimental. Saving creates a backup and writes KDBX 4.1. Cwarden watches for external changes and pauses writes if it cannot safely reload a file.
+- **KeePass** opens existing files read-only by default. KDBX 3 is read-only. Editing KDBX 4.0 and 4.1 is experimental. Saving creates a backup and writes KDBX 4.1. Bloodwarden watches for external changes and pauses writes if it cannot safely reload a file.
 - **Bitwarden and Vaultwarden** support existing V1 and V2 account keys, background sync, attachments and optional encrypted offline copies of personal items. Offline copies are read-only. Account key upgrades, SSO and real-time push sync are unavailable.
 - **Import and export** personal items with Bitwarden JSON or CSV. Password-protected JSON exports exclude attachments, trash, organization items and Sends. CSV is plaintext, covers logins and secure notes, and loses passkeys, history and URI rules.
 - **Sharing** includes text and file Sends, collection management and member invitations subject to server permissions. Review ownership changes and collection access before confirming.
@@ -55,7 +56,7 @@ For a passkey, open the page context menu and enable Cwarden for the next reques
 
 ## CLI, Secrets and SSH
 
-Keep `cw.exe` beside `Cwarden.exe`. Run `.\cw.exe install` from the extracted folder to add it to your user PATH, then open a new terminal. Run `cw uninstall` to remove the entry.
+Keep `cw.exe` beside `Bloodwarden.exe`. Run `.\cw.exe install` from the extracted folder to add it to your user PATH, then open a new terminal. Run `cw uninstall` to remove the entry.
 
 ```powershell
 cw status
@@ -72,26 +73,38 @@ Enable only the commands you need under **Settings → Developer**. Each CLI rea
 
 Secrets profiles bind environment variables to fields in unlocked vaults. You can import selected entries from a local `.env` file and detect supported tools. Check the executable, arguments and working directory before approving a launch. Child processes and plugins can read inherited variables.
 
-The SSH agent supports Ed25519 and RSA keys in unencrypted OpenSSH format stored inside the vault. Set `$env:SSH_AUTH_SOCK = '\\.\pipe\Cwarden.SSH'` for the current PowerShell session and run `ssh-add -l`. SSH authentication and Git SSH signing require Windows Hello for each signature.
+The SSH agent supports Ed25519 and RSA keys in unencrypted OpenSSH format stored inside the vault. Set `$env:SSH_AUTH_SOCK = '\\.\pipe\Bloodwarden.SSH'` for the current PowerShell session and run `ssh-add -l`. SSH authentication and Git SSH signing require Windows Hello for each signature.
 
 ## Build and test
 
-Use Windows x64, the MSVC build tools, Rust 1.93.0 and Node.js 24. The repository pins the Rust toolchain.
+Use Windows x64, PowerShell 7, Visual Studio C++ Build Tools with the Windows SDK, Clang, Git and Rust 1.93.0 (MSVC). Node.js 24 runs the extension tests. If [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) is missing or a different version is on PATH, the build script downloads the official Windows compiler, verifies its SHA-256 checksum and caches it under `target/tools`. Set `$env:BLOOD_EXE` to select an existing 0.0.26 installation.
+
+Run `./scripts/build.ps1` to build `target/release/Bloodwarden.exe` and `target/release/cw.exe`. Cargo builds the Rust vault library and CLI. Blood links the library into the native desktop app. The first build fetches the packages pinned in `desktop/package.lock`.
 
 ```powershell
 cargo fmt --check
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo test --release --locked -- --test-threads=1
 node --test tests/worker.test.cjs
-cargo build --release --locked
+./scripts/build.ps1 -Test
 ```
 
-The screenshots use synthetic data rendered by the app's CPUI test harness. To regenerate them, set `$env:CPUI_UPDATE_SNAPSHOTS=1` and run `cargo test --release --locked readme_screens -- --ignored --test-threads=1`.
+`-Test` runs Blood's package checks and native test suite before linking the desktop app. To try the interface with synthetic credentials, build and run a separate test executable. The production build excludes the fixture.
+
+```powershell
+./scripts/build.ps1 -UiFixture
+$env:BLOODWARDEN_UI_FIXTURE = 'vault'
+./target/release/ui-fixture.exe
+```
+
+Run `./scripts/build.ps1 -Screens -Test` to exercise the interface offscreen with synthetic data. The same pointer and keyboard sequence runs in light and dark themes at regular and compact widths. A failed interaction reports its step in [the test script](desktop/exercise.blood) and saves a diagnostic image in `.build/ui-tests/`.
+
+To render a documentation image without capturing your desktop, build with `./scripts/build.ps1 -Screens`. Set `$env:BLOODWARDEN_UI_FIXTURE` to `vault`, `palette`, `developer`, `signin`, `edit`, `compact`, `generator`, `codes` or `health`. Prefix a mode with `zh-` for Traditional Chinese or `light-` for the light theme. Run `./target/release/render-fixture.exe | Out-Host` to write `fixture.png` in the current directory. The renderer uses synthetic data.
 
 See the [Traditional Chinese guide](README.zh-TW.md) for Kiri setup, browser tests and detailed limitations, the [feature comparison](docs/PARITY.md) and the [release procedure](docs/RELEASING.md).
 
 ## Credits and license
 
-Built in Rust with CPUI. [Winc](https://github.com/DEEIX-AI/Winc) informed the UI and fuzzy search, [Triwarden](https://github.com/sinhong2011/triwarden) the Bitwarden workflows, and [Keyguard](https://github.com/AChep/keyguard-app) the KeePass experience.
+The [Blood desktop UI](desktop/) connects to the [Rust application core](src/lib.rs). [Winc](https://github.com/DEEIX-AI/Winc) informed the UI and fuzzy search, [Triwarden](https://github.com/sinhong2011/triwarden) the Bitwarden workflows, and [Keyguard](https://github.com/AChep/keyguard-app) the KeePass experience.
 
 Licensed under [GPL-3.0-only](LICENSE). See [NOTICE](NOTICE) for third-party credits.
