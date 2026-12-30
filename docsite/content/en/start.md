@@ -5,7 +5,7 @@ Open your first vault on Windows, find a login and lock your vaults with one sho
 
 ## Start the desktop app
 
-1. If you have a Bloodwarden Windows x64 ZIP, check it against `SHA256SUMS.txt` and extract the entire archive to a dedicated folder. If you only have Cwarden, follow the [build guide](build.md) for the new interface.
+1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from [Bloodwarden releases](https://github.com/sinhong2011/bloodwarden/releases). Verify the ZIP against the matching checksum and extract the entire archive to a dedicated folder. You can also [build from source](build.md).
 2. Launch `Bloodwarden.exe` and keep `cw.exe` beside it. For [browser fill](browser.md), use the `extension` folder from the ZIP or, if you built from source, from the repository root.
 
 > ! This preview is unsigned. Use a test account or a copy of your vault for your first session.

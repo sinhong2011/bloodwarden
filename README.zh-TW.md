@@ -1,6 +1,6 @@
 # Bloodwarden for Windows
 
-[English](README.md) · 繁體中文
+[English](README.md) · 繁體中文 · [線上使用指南](https://sinhong2011.github.io/bloodwarden/)
 
 Bloodwarden 是 Windows x64 原生密碼管理器。[Blood 桌面介面](desktop/) 連接 [Rust 保險庫核心](src/lib.rs)。配色與模糊搜尋參考 [Winc](https://github.com/DEEIX-AI/Winc)，Bitwarden 工作流程對照 [Triwarden](https://github.com/sinhong2011/triwarden)，本機檔案和金鑰檔流程參考 [Keyguard](https://github.com/AChep/keyguard-app)。這是尚未經過獨立安全審查的開發預覽版，請使用測試帳號或保險庫副本。
 
@@ -8,7 +8,9 @@ Bloodwarden 是 Windows x64 原生密碼管理器。[Blood 桌面介面](desktop
 
 **[離線使用指南](docsite/README.md)**　解壓縮 Windows 套件後，開啟 `docsite/index.html`。從原始碼執行 `node docsite/build.mjs` 後，開啟 `dist/docsite/index.html`。
 
-截至 0.10.1 的發行包仍使用舊版 Cwarden 介面。要使用 Blood 介面，請依下方步驟建置並執行 `target/release/Bloodwarden.exe`。若使用 Bloodwarden 發行包，請用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt，再解壓縮整個 Windows 套件。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇繁體中文、简体中文或 English。左鍵系統匣面板與右鍵選單會使用同一個語言。部分底層錯誤訊息仍為原文。
+在 [Bloodwarden 發行頁](https://github.com/sinhong2011/bloodwarden/releases)下載 Windows x64 壓縮檔與 `SHA256SUMS.txt`。執行 `Get-FileHash .\Bloodwarden-Windows-x64-*.zip -Algorithm SHA256`，比對對應檔名的雜湊值後，將整個壓縮檔解壓縮到專用資料夾，啟動 `Bloodwarden.exe`。也可以[從原始碼建置](#建置與驗證)。
+
+切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇繁體中文、简体中文或 English。左鍵系統匣面板與右鍵選單會使用同一個語言。部分底層錯誤訊息仍為原文。
 
 **從 Cwarden 升級**　先結束舊版程式。Bloodwarden 沿用 `%LOCALAPPDATA%\Cwarden` 內的檔案、`HKCU\Software\Cwarden` 設定和 KeePass 自訂欄位名稱。請在設定重新連接瀏覽器以登錄新執行檔，並在各個瀏覽器設定檔重新載入擴充套件。擴充套件 ID 與 `com.cwarden.bridge` 主機名稱維持不變。若有使用 SSH 代理，請把路徑改成 `\\.\pipe\Bloodwarden.SSH`。
 

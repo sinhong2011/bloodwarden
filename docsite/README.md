@@ -1,5 +1,7 @@
 # Bloodwarden 使用指南 · Documentation
 
+[繁體中文網站](https://sinhong2011.github.io/bloodwarden/) · [English website](https://sinhong2011.github.io/bloodwarden/en/)
+
 [開始使用](content/zh-TW/start.md) · [First steps](content/en/start.md) · [搜尋與命令面板](content/zh-TW/palette.md) · [Search and commands](content/en/palette.md)
 
 從專案根目錄使用 Node.js 建置。CI 使用 Node.js 24，產生網站無須安裝套件。
@@ -31,6 +33,10 @@ $env:NODE_PATH = (Resolve-Path .build/docqa/node_modules).Path
 node .build/docqa/node_modules/playwright-core/cli.js install chromium
 node docsite/browser-check.cjs
 ```
+
+## 發布至 GitHub Pages
+
+合併至 `main` 的變更若涉及 `docsite/`、`docs/screenshots/`、`assets/bloodwarden.png` 或[文件站工作流程](../.github/workflows/pages.yml)，GitHub Actions 會先執行雙語測試，再發布 `dist/docsite/`。若要重新部署，請在 Actions 的 Documentation 工作流程選擇 `main` 並執行。Windows 套件中的文件保留在該版本建置時的內容。
 
 ## 專案技能
 

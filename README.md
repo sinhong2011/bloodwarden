@@ -1,6 +1,6 @@
 # Bloodwarden for Windows
 
-English · [繁體中文](README.zh-TW.md) · [Build for Windows x64](#build-and-test) · [Published releases](https://github.com/sinhong2011/bloodwarden/releases)
+English · [繁體中文](README.zh-TW.md) · [User guide](https://sinhong2011.github.io/bloodwarden/en/) · [Build for Windows x64](#build-and-test) · [Published releases](https://github.com/sinhong2011/bloodwarden/releases)
 
 Bloodwarden is a native Windows password manager for Bitwarden, Vaultwarden and KeePass. Open a local KDBX file without a server, or sign in to a hosted vault. Search across unlocked accounts, fill logins in Chrome and Edge, and approve developer tools with Windows Hello.
 
@@ -12,7 +12,7 @@ Bloodwarden is a native Windows password manager for Bitwarden, Vaultwarden and 
 
 ## Get started
 
-1. [Build the Blood desktop app](#build-and-test) from this checkout. Published versions through 0.10.1 use the earlier Cwarden interface. For a packaged Bloodwarden release, check the Windows x64 ZIP with `Get-FileHash .\Bloodwarden-Windows-x64-*.zip -Algorithm SHA256`, compare it with `SHA256SUMS.txt` and extract the entire ZIP to a dedicated folder.
+1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from [Bloodwarden releases](https://github.com/sinhong2011/bloodwarden/releases). Run `Get-FileHash .\Bloodwarden-Windows-x64-*.zip -Algorithm SHA256`, compare the result with the matching entry in `SHA256SUMS.txt` and extract the entire ZIP to a dedicated folder. You can also [build from source](#build-and-test).
 2. Launch `Bloodwarden.exe`. Choose KeePass, Bitwarden US, Bitwarden EU or a self-hosted server. Use the account menu at the bottom left to add or switch vaults.
 3. Open Settings to choose English, Traditional Chinese or Simplified Chinese, set the idle timeout and configure clipboard clearing. Windows Hello quick unlock lasts for the current app session. After a restart, use your master password again.
 

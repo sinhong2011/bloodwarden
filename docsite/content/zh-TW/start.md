@@ -5,7 +5,7 @@
 
 ## 啟動桌面程式
 
-1. 已有 Bloodwarden 的 Windows x64 壓縮檔時，先比對 `SHA256SUMS.txt`，再把整個壓縮檔解壓縮至專用資料夾。若只有舊版 Cwarden，請依照[建置指南](build.md)取得新版。
+1. 在 [Bloodwarden 發行頁](https://github.com/sinhong2011/bloodwarden/releases)下載 Windows x64 壓縮檔與 `SHA256SUMS.txt`。核對對應檔名的雜湊值後，把整個壓縮檔解壓縮至專用資料夾。也可以[從原始碼建置](build.md)。
 2. 開啟 `Bloodwarden.exe`，並將 `cw.exe` 留在同一個目錄中。設定[瀏覽器填入](browser.md)時，請使用壓縮檔中的 `extension` 資料夾。若自行建置，則使用專案根目錄下的 `extension`。
 
 > ! 這是尚未簽署的預覽版。第一次操作請使用測試帳戶或保險庫副本。
