@@ -146,7 +146,11 @@ impl Bloodwarden {
                         && cache::path(self.address(), &self.email).is_some_and(|p| p.is_file())
                     {
                         if ui
-                            .button(crate::lang::localized!("離線開啟", "Open offline"))
+                            .button(crate::lang::localized!(
+                                "離線開啟",
+                                "Open offline",
+                                "离线打开"
+                            ))
                             .icon(I::WifiOff)
                             .small()
                             .ghost()
@@ -225,21 +229,27 @@ impl Bloodwarden {
                                         .tooltip(tr("返回"))
                                         .clicked();
                                     ui.spacer();
-                                    ui.text(crate::lang::localized!("解鎖選項", "Unlock options"))
-                                        .font_semibold()
-                                        .text_size(16);
+                                    ui.text(crate::lang::localized!(
+                                        "解鎖選項",
+                                        "Unlock options",
+                                        "解锁选项"
+                                    ))
+                                    .font_semibold()
+                                    .text_size(16);
                                     ui.spacer();
                                     let more = ui
                                         .button(crate::lang::localized!(
                                             "保險庫操作",
-                                            "Vault actions"
+                                            "Vault actions",
+                                            "密码库操作"
                                         ))
                                         .icon(I::Settings)
                                         .icon_only()
                                         .ghost()
                                         .tooltip(crate::lang::localized!(
                                             "保險庫操作",
-                                            "Vault actions"
+                                            "Vault actions",
+                                            "密码库操作"
                                         ))
                                         .response();
                                     ui.dropdown_menu(&more).children(|ui| {
@@ -309,7 +319,8 @@ impl Bloodwarden {
                                                 .w_fill()
                                                 .placeholder(crate::lang::localized!(
                                                     "驗證碼（選填）",
-                                                    "Code (optional)"
+                                                    "Code (optional)",
+                                                    "验证码（选填）"
                                                 ))
                                                 .aria_label(tr("驗證碼"))
                                                 .submitted();
@@ -322,7 +333,8 @@ impl Bloodwarden {
                                             .w(136)
                                             .aria_label(crate::lang::localized!(
                                                 "驗證方式",
-                                                "Verification method"
+                                                "Verification method",
+                                                "验证方式"
                                             ));
                                         });
                                     } else if self.ticket.is_none() {
@@ -335,11 +347,13 @@ impl Bloodwarden {
                                         &mut self.save_cache,
                                         &crate::lang::localized!(
                                             "保留加密離線副本",
-                                            "Keep an encrypted offline copy"
+                                            "Keep an encrypted offline copy",
+                                            "保留加密离线副本"
                                         ),
                                         &crate::lang::localized!(
                                             "僅限個人保險庫",
-                                            "Personal vault only"
+                                            "Personal vault only",
+                                            "仅限个人密码库"
                                         ),
                                         true,
                                     );
@@ -388,7 +402,8 @@ impl Bloodwarden {
                                         offline = ui
                                             .button(crate::lang::localized!(
                                                 "離線開啟（唯讀）",
-                                                "Open offline (read-only)"
+                                                "Open offline (read-only)",
+                                                "离线打开（唯读）"
                                             ))
                                             .small()
                                             .icon(I::WifiOff)
@@ -408,7 +423,8 @@ impl Bloodwarden {
                     ui.text(&name).font_semibold().w_fill().truncate();
                     ui.text(crate::lang::localized!(
                         "移除後需連線登入才能重新建立副本。",
-                        "Sign in online to create a new copy after removal."
+                        "Sign in online to create a new copy after removal.",
+                        "移除后需连接登录才能重新创建副本。"
                     ))
                     .w_fill()
                     .muted();

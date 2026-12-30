@@ -234,7 +234,7 @@ impl Browser {
                 // A new item must never inherit the remote id, key, history or WebAuthn credentials.
                 self.draft = Some(Box::new(Item {
                     kind: i.kind,
-                    name: crate::lang::localized!("{} 副本", "{} copy", i.name),
+                    name: crate::lang::localized!("{} 副本", "{} copy", "{} 副本", i.name),
                     notes: i.notes.clone(),
                     folder: i.folder.clone(),
                     data: i.data.clone(),

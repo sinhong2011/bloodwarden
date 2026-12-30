@@ -143,6 +143,8 @@ pub fn options() -> Options {
 }
 #[derive(Default)]
 pub struct Palette {
+    // Changing a panel page must not remount the vault behind it.
+    revision: u64,
     pub anchor: Option<(i32, i32)>,
     site: Option<bridge::Site>,
     saving: bool,
@@ -203,6 +205,148 @@ struct Row {
     target: Target,
     score: u32,
 }
+
+fn keycap(ui: &mut Ui<'_>, key: &str) {
+    let t = ui.theme();
+    ui.row()
+        .h(20)
+        .px(6)
+        .center()
+        .rounded(5)
+        .bg(t.muted)
+        .border(1, t.border)
+        .children(|ui| {
+            ui.text(key).text_sm().font_medium();
+        });
+}
+
+fn hint(ui: &mut Ui<'_>, key: &str, label: &str) {
+    ui.row().items_center().gap(5).children(|ui| {
+        keycap(ui, key);
+        ui.text(label).text_sm().muted();
+    });
+}
+
+fn navigation_hint(ui: &mut Ui<'_>) {
+    ui.row().items_center().gap(3).children(|ui| {
+        keycap(ui, "↑");
+        keycap(ui, "↓");
+    });
+    ui.text(crate::lang::localized!("選擇", "Select", "选择"))
+        .text_sm()
+        .muted();
+}
+
+// The shortcut and its caption share one hit target and one tab stop.
+fn shortcut_action(ui: &mut Ui<'_>, label: &str, key: &str) -> bool {
+    let t = ui.theme();
+    let (_, response) = ui
+        .row()
+        .items_center()
+        .h(26)
+        .gap(5)
+        .px(5)
+        .rounded(6)
+        .hover(|s| s.bg(t.muted))
+        .aria_label(label)
+        .tooltip(key)
+        .children_with_response(|ui| {
+            ui.text(label).text_sm().font_medium();
+            keycap(ui, key);
+        });
+    response.clicked()
+}
+
+fn result_row(ui: &mut Ui<'_>, row: &Row, active: bool, generated: Option<&str>) -> bool {
+    let t = ui.theme();
+    let destructive = matches!(
+        row.target,
+        Target::Run(_, _, item_menu::Command::Move(Action::Trash))
+    );
+    let icon = if destructive {
+        t.danger
+    } else if active {
+        t.ring
+    } else {
+        t.muted_foreground
+    };
+    let bg = if active { t.selection } else { t.surface };
+    let (_, response) = ui
+        .row()
+        .w_fill()
+        .h(34)
+        .items_center()
+        .rounded(7)
+        .px(10)
+        .gap(10)
+        .bg(bg)
+        .border(i32::from(active), t.ring.alpha(0.24))
+        .hover(|s| s.bg(bg.mix(t.accent, 0.08)))
+        .children_with_response(|ui| {
+            ui.icon(row.icon).square(16).text_color(icon);
+            if let Some(secret) = generated {
+                ui.text(secret).mono().w_fill().truncate();
+            } else {
+                let title = ui.text(&row.title).w_fill().truncate();
+                if active {
+                    title.font_semibold();
+                }
+            }
+            if row.detail.is_empty() {
+                return;
+            }
+            // Only command metadata represents keys. An account or username
+            // resembling a hotkey must stay ordinary, bounded text.
+            if matches!(
+                row.target,
+                Target::Add
+                    | Target::Create(_)
+                    | Target::Sync
+                    | Target::Lock
+                    | Target::Tab
+                    | Target::Tabs
+                    | Target::Resume
+                    | Target::Shortcuts
+                    | Target::Hide
+            ) {
+                keycap(ui, &row.detail);
+            } else {
+                ui.text(&row.detail)
+                    .w(208)
+                    .text_align(crate::blood::Align::End)
+                    .text_size(13)
+                    .text_color(if active {
+                        t.foreground.mix(t.muted_foreground, 0.55)
+                    } else {
+                        t.muted_foreground
+                    })
+                    .truncate();
+            }
+        });
+    response.clicked()
+}
+
+fn empty_search(ui: &mut Ui<'_>, height: i32) {
+    ui.row()
+        .h(height)
+        .w_fill()
+        .items_center()
+        .px(10)
+        .gap(10)
+        .children(|ui| {
+            ui.text(tr("沒有符合的項目")).font_semibold();
+            ui.text(crate::lang::localized!(
+                "試試較短的關鍵字或移除篩選條件。",
+                "Try a shorter search or remove a filter.",
+                "试试较短的关键词或移除筛选条件。"
+            ))
+            .text_sm()
+            .muted()
+            .w_fill()
+            .truncate();
+        });
+}
+
 impl Bloodwarden {
     pub(crate) fn tray_open(&self) -> bool {
         self.palette.as_ref().is_some_and(|p| p.anchor.is_some())
@@ -277,7 +421,7 @@ impl Bloodwarden {
             } else if ui.shortcut_pressed(Shortcut::command('k')) {
                 self.dismiss_palette();
             } else {
-                ui.key(self.epoch, |ui| self.command_menu(ui));
+                ui.key((self.epoch, panel.revision), |ui| self.command_menu(ui));
             }
         }
         if !self.floating() {
@@ -484,7 +628,12 @@ impl Bloodwarden {
             Target::Shortcuts,
         );
         add("複製新密碼", "", I::Shuffle, Target::Generate);
-        add("語言", "English / 繁中", I::Globe, Target::Language);
+        add(
+            "語言",
+            lang::current().next().name(),
+            I::Globe,
+            Target::Language,
+        );
         if self.desktop.tray.is_some() {
             add("隱藏到系統匣", "Ctrl+H", I::Minus, Target::Hide);
         }
@@ -573,6 +722,7 @@ impl Bloodwarden {
                 title: crate::lang::localized!(
                     "新增登入資料「{}」",
                     "New Login “{}”",
+                    "添加登录信息「{}」",
                     prefill.name
                 ),
                 detail: prefill
@@ -622,7 +772,7 @@ impl Bloodwarden {
         if state.actions.is_some() {
             let target = self.quick_menu(ui, &mut state);
             if state.actions.is_none() {
-                self.epoch += 1;
+                state.revision += 1;
             }
             self.run_palette(ui, state, target);
             return;
@@ -648,9 +798,9 @@ impl Bloodwarden {
             if state.anchor.is_some() {
                 state.generated = None;
                 state.query.clear();
+                state.revision += 1;
                 self.palette = Some(state);
             }
-            self.epoch += 1;
             return;
         }
         if state.shortcuts {
@@ -660,7 +810,8 @@ impl Bloodwarden {
             }
             let surface = ui.theme().surface;
             let border = ui.theme().border;
-            ui.column().fill().items_center().children(|ui| {
+            let page = ui.column().pane("shortcuts").fill().items_center();
+            page.children(|ui| {
                 ui.column()
                     .fill()
                     .gap(10)
@@ -684,7 +835,7 @@ impl Bloodwarden {
                             ui.row().w_fill().items_center().children(|ui| {
                                 ui.text(tr(name)).text_sm();
                                 ui.spacer();
-                                ui.text(key).text_sm().muted();
+                                keycap(ui, key);
                             });
                         }
                         done = ui.button(tr("返回命令面板")).ghost().clicked();
@@ -692,7 +843,7 @@ impl Bloodwarden {
             });
             if done {
                 state.shortcuts = false;
-                self.epoch += 1;
+                state.revision += 1;
             }
             self.palette = Some(state);
             return;
@@ -704,7 +855,8 @@ impl Bloodwarden {
             ui.request_repaint_after(Duration::from_secs(1));
         }
         let t = ui.theme();
-        ui.column().fill().items_center().children(|ui| {
+        let page = ui.column().pane("commands").fill().items_center();
+        page.children(|ui| {
             ui.column()
                 .fill()
                 .bg(t.surface)
@@ -753,15 +905,27 @@ impl Bloodwarden {
                         .h(36)
                         .w_fill()
                         .children(|ui| {
-                            ui.icon(I::Search).square(16).text_color(t.muted_foreground);
-                            ui.text_input(&mut state.query)
+                            ui.icon(I::Search).square(16).text_color(t.ring);
+                            let field = ui.text_input(&mut state.query)
                                 .unframed()
-                                .placeholder(tr(if state.fill_only {"搜尋登入帳號"} else if self.locked || self.connection.is_none() || self.browser.editing() {"搜尋項目或輸入 > 查找命令"} else {"搜尋項目、#資料夾、@帳戶、type: 或 > 命令"}))
+                                .clearable()
+                                .placeholder(tr(if state.fill_only {
+                                    "搜尋登入帳號"
+                                } else if self.locked || self.connection.is_none() || self.browser.editing() {
+                                    "搜尋項目或輸入 > 查找命令"
+                                } else {
+                                    "搜尋項目、#資料夾、@帳戶、type: 或 > 命令"
+                                }))
                                 .aria_label(tr("命令面板"))
                                 .w_fill()
-                                .large()
+                                .h(36)
+                                .text_size(16)
                                 .autofocus()
-                                .response()
+                                .response();
+                            if state.query.is_empty() {
+                                keycap(ui, "Esc");
+                            }
+                            field
                         });
                     ui.separator();
                     if tab { ui.focus(&search); }
@@ -804,39 +968,18 @@ impl Bloodwarden {
                         chosen = rows.get(state.selected).map(|r| r.target.clone());
                     }
                     if rows.is_empty() && (!filling || (state.context.is_some() && !expired && !state.failed)) {
-                        ui.text(tr(if state.generated.is_some() {"請至少選擇一種字元"} else {"沒有符合的項目"})).muted();
+                        if state.generated.is_some() {
+                            ui.text(tr("請至少選擇一種字元")).h(34).px(10).muted();
+                        } else {
+                            empty_search(ui, 34);
+                        }
                     }
                     let start = state.selected.saturating_sub(7);
                     for (idx, row) in rows.iter().enumerate().skip(start).take(8) {
-                        let active = idx == state.selected;
-                        let bg = if active { t.selection } else { t.surface };
-                        let (_, hit) = ui
-                            .row()
-                            .w_fill()
-                            .items_center()
-                            .rounded(6)
-                            .px(11)
-                            .gap(10)
-                            .h(34)
-                            .bg(bg)
-                            .hover(|s| s.bg(bg.mix(t.accent, 0.08)))
-                            .children_with_response(|ui| {
-                                ui.icon(row.icon).square(16).text_color(if active {
-                                    t.ring
-                                } else {
-                                    t.muted_foreground
-                                });
-                                if matches!(row.target,Target::CopyGenerated) && let Some(g)=&state.generated && g.reveal {
-                                    ui.text(g.value.as_str()).mono().w_fill().truncate();
-                                }else{
-                                    ui.text(&row.title).w_fill().truncate();
-                                }
-                                if !row.detail.is_empty() {
-                                    ui.text(&row.detail).muted().text_sm().truncate();
-                                }
-                            });
-
-                        if hit.clicked() {
+                        let generated = state.generated.as_ref()
+                            .filter(|g| g.reveal && matches!(row.target, Target::CopyGenerated))
+                            .map(|g| g.value.as_str());
+                        if result_row(ui, row, idx == state.selected, generated) {
                             chosen = Some(row.target.clone());
                         }
                     }
@@ -848,28 +991,40 @@ impl Bloodwarden {
                         .gap(6)
                         .w_fill()
                         .children(|ui| {
-                            let selected=rows.get(state.selected).map(|r|&r.target);
-                            if matches!(selected,Some(Target::Complete(_))){
-                                ui.text(crate::lang::localized!("Tab 補全    ↑↓ 選擇","Tab Complete    ↑↓ Select")).text_sm().muted();
-                            }else if matches!(selected,Some(Target::CopyGenerated)){
-                                if let Some(g)=&mut state.generated {
-                                    let hint=crate::lang::localized!("顯示或隱藏密碼","Show or hide password");
-                                    if ui.button(&hint).icon(if g.reveal {I::EyeOff}else{I::Eye}).icon_only().small().ghost().tooltip(&hint).clicked(){
+                            let selected = rows.get(state.selected).map(|r| &r.target);
+                            if matches!(selected, Some(Target::Complete(_))) {
+                                hint(ui, "Tab", &crate::lang::localized!("補全", "Complete", "补全"));
+                                ui.separator();
+                                navigation_hint(ui);
+                            } else if matches!(selected, Some(Target::CopyGenerated)) {
+                                if let Some(g) = &mut state.generated {
+                                    let label = crate::lang::localized!("顯示或隱藏密碼", "Show or hide password", "显示或隐藏密码");
+                                    if ui.button(&label).icon(if g.reveal { I::EyeOff } else { I::Eye })
+                                        .icon_only().small().ghost().tooltip(&label).clicked()
+                                    {
                                         g.reveal = !g.reveal;
                                     }
                                 }
-                                if ui.button(format!("{}  Enter",tr("複製"))).small().ghost().clicked(){
-                                    chosen=Some(Target::CopyGenerated);
+                                if shortcut_action(ui, tr("複製"), "Enter") {
+                                    chosen = Some(Target::CopyGenerated);
                                 }
-                                if ui.button(format!("{}  Ctrl+R",tr("重新產生"))).small().ghost().clicked(){
-                                    state.refresh_secret(&self.browser.generator,allow_generate,true);
+                                if shortcut_action(ui, tr("重新產生"), "Ctrl+R") {
+                                    state.refresh_secret(&self.browser.generator, allow_generate, true);
                                 }
-                                if allow_save && (ui.button(format!("{}  Ctrl+Enter",tr("新增登入資料"))).small().ghost().clicked() || copy==Some("username") || (enter && ui.input().command && !ui.input().shift)){
-                                    chosen=Some(Target::SaveGenerated);
+                                if allow_save && (shortcut_action(ui, tr("新增登入資料"), "Ctrl+Enter")
+                                    || copy == Some("username") || (enter && ui.input().command && !ui.input().shift))
+                                {
+                                    chosen = Some(Target::SaveGenerated);
                                 }
                             }else if let Some(Target::Fill(index,id,_))=selected {
                                 let password_only=matches!(&state.context,Some(Context::App(app)) if app.password_only());
-                                ui.text(tr(if password_only{"Enter 填入密碼"}else{"Enter 填入"})).text_sm().muted();
+                                let label = if password_only {
+                                    crate::lang::localized!("填入密碼", "Fill password", "填入密码")
+                                } else {
+                                    tr("填入").to_owned()
+                                };
+                                hint(ui, "Enter", &label);
+                                ui.separator();
                                 if quick::actions_button(ui){chosen=Some(Target::Actions(*index,*id));}
                                 if matches!(state.context,Some(Context::App(_))) && !password_only {
                                     for (field,key,label,part) in [
@@ -884,7 +1039,8 @@ impl Bloodwarden {
                                 rows.get(state.selected).map(|r| &r.target)
                                 && let Some(item) = self.palette_item(*index, *id)
                             {
-                                ui.text(tr("Enter 開啟")).text_sm().muted();
+                                hint(ui, "Enter", &crate::lang::localized!("開啟", "Open", "打开"));
+                                ui.separator();
                                 if quick::actions_button(ui){chosen=Some(Target::Actions(*index,*id));}
                                 for (field, _, label, hint) in actions {
                                     if !item.get(field).is_empty()
@@ -899,25 +1055,28 @@ impl Bloodwarden {
                                         chosen = Some(Target::Copy(*index, *id, field));
                                     }
                                 }
-                            } else if state.query.is_empty() && allow_generate && !filling {
-                                ui.text(crate::lang::localized!("↑↓ 選擇    Enter 執行    gen 24 產生密碼    words 5 產生片語","↑↓ Select    Enter Run    gen 24 Password    words 5 Passphrase")).text_sm().muted();
+                            } else if rows.is_empty() {
+                                if !state.query.is_empty() {
+                                    hint(ui, "Esc", &crate::lang::localized!("關閉", "Close", "关闭"));
+                                }
+                                return;
                             } else {
-                                ui.text(tr(if rows.is_empty(){"Esc 關閉"}else{"↑↓ 選擇     Enter 執行     Esc 關閉"}))
-                                    .muted()
-                                    .text_sm();
+                                navigation_hint(ui);
+                                ui.separator();
+                                hint(ui, "Enter", &crate::lang::localized!("執行", "Run", "执行"));
+                                if state.query.is_empty() && allow_generate && !filling {
+                                    ui.separator();
+                                    ui.text("gen 24").mono().text_sm();
+                                    ui.text(tr("密碼")).text_sm().muted();
+                                    ui.separator();
+                                    ui.text("words 5").mono().text_sm();
+                                    ui.text(tr("通關片語")).text_sm().muted();
+                                }
                             }
                             ui.spacer();
-                            ui.text(format!(
-                                "{} / {}",
-                                if rows.is_empty() {
-                                    0
-                                } else {
-                                    state.selected + 1
-                                },
-                                rows.len()
-                            ))
-                            .text_sm()
-                            .muted();
+                            ui.text(format!("{} / {}", state.selected + 1, rows.len()))
+                                .text_sm()
+                                .muted();
                         });
                 });
         });
@@ -928,7 +1087,7 @@ impl Bloodwarden {
             self.palette = Some(state);
             return;
         };
-        self.epoch += 1;
+        state.revision += 1;
         if matches!(
             target,
             Target::Page(_)
@@ -944,6 +1103,7 @@ impl Bloodwarden {
                 | Target::Run(..)
                 | Target::Resume
         ) {
+            self.epoch += 1;
             self.tab_list = false;
             ui.open_window(crate::blood::Window::MAIN, Options::new("Bloodwarden"));
         }
@@ -1101,7 +1261,7 @@ impl Bloodwarden {
                 ui.waker().wake();
             }
             Target::Language => {
-                lang::set(!lang::english());
+                lang::select(lang::current().next());
                 if let Err(e) = self.desktop.persist() {
                     self.error = e.to_string();
                 }

@@ -191,7 +191,11 @@ fn checked(res: Response) -> Result<Response> {
         403 => bail!("沒有執行這項操作的權限"),
         409 => bail!("項目已在其他裝置變更，請重新同步"),
         429 => bail!("請求過於頻繁，請稍後再試"),
-        status => bail!("伺服器未完成要求（HTTP {status}）"),
+        status => bail!(crate::lang::localized!(
+            "伺服器未完成要求（HTTP {status}）",
+            "Request failed (HTTP {status})",
+            "服务器未完成请求（HTTP {status}）"
+        )),
     }
 }
 fn json_response(res: Response) -> Result<V> {

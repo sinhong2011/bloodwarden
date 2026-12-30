@@ -77,7 +77,11 @@ impl Protected {
     pub fn enroll(window: usize, email: &str, data: Zeroizing<Vec<u8>>) -> Result<Self> {
         verify(
             window,
-            &format!("允許本次執行期間使用 Windows Hello 解鎖 Bloodwarden（{email}）"),
+            &crate::lang::localized!(
+                "允許本次執行期間使用 Windows Hello 解鎖 Bloodwarden（{email}）",
+                "Allow Windows Hello to unlock Bloodwarden for this session ({email})",
+                "允许本次会话使用 Windows Hello 解锁 Bloodwarden（{email}）"
+            ),
         )?;
         Self::protect(data)
     }
@@ -97,7 +101,14 @@ impl Protected {
         Ok(Self(data))
     }
     pub fn unlock(&self, window: usize, email: &str) -> Result<Zeroizing<Vec<u8>>> {
-        verify(window, &format!("解鎖 Bloodwarden（{email}）"))?;
+        verify(
+            window,
+            &crate::lang::localized!(
+                "解鎖 Bloodwarden（{email}）",
+                "Unlock Bloodwarden ({email})",
+                "解锁 Bloodwarden（{email}）"
+            ),
+        )?;
         self.unprotect()
     }
     fn unprotect(&self) -> Result<Zeroizing<Vec<u8>>> {

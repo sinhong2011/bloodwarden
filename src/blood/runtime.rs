@@ -37,6 +37,7 @@ fn host_shortcut(code: u64, flags: u64) -> Option<Shortcut> {
 struct Surface {
     window: Window,
     opts: Options,
+    embedded: bool,
     pos: Option<(f32, f32)>,
     max: bool,
     mem: Memory,
@@ -46,11 +47,51 @@ impl Surface {
         Self {
             window,
             opts,
+            embedded: false,
             pos: None,
             max: false,
             mem: Memory::default(),
         }
     }
+}
+fn draw_palette(
+    app: &mut Bloodwarden,
+    ui: &mut Ui<'_>,
+    size: &mut (i32, i32),
+    viewport: (f32, f32),
+) {
+    let click = ui.input.click;
+    let t = ui.theme();
+    ui.overlay(Place::Center)
+        .fill()
+        .bg(Color::hex(0x080c16).alpha(if t.dark { 0.42 } else { 0.22 }));
+    let mut panel = ui
+        .overlay(Place::Center)
+        .rounded(crate::frame::RADIUS)
+        .bg(t.surface);
+    let i = panel.i;
+    panel.n().backdrop = 1;
+    if panel.n().id == click {
+        app.dismiss_palette();
+        ui.close_window();
+        return;
+    }
+    panel.children(|ui| app.floating_ui(ui));
+    // Search results can change height on every edit. Apply the requested
+    // size to the panel alone and keep the search field at a stable height.
+    if let Some(request) = ui.output.resize.take() {
+        *size = request;
+        ui.request_repaint();
+    }
+    ui.output.position = None;
+    let (w, h) = *size;
+    let panel = &mut ui.nodes[i];
+    panel.w = w.min(viewport.0 as i32 - 24).max(1) as u64;
+    panel.h = h.min(viewport.1 as i32 - 16).max(1) as u64;
+    panel.y = ((viewport.1 * 0.16) as i32)
+        .min((viewport.1 as i32 - panel.h as i32) / 2)
+        .max(0);
+    panel.scrollable = panel.h < h as u64;
 }
 struct Host {
     app: Bloodwarden,
@@ -68,6 +109,7 @@ struct Host {
     dark: bool,
     quit: bool,
     geometry: bool,
+    restore_focus: bool,
 }
 impl Host {
     fn new(app: Bloodwarden) -> Self {
@@ -90,6 +132,7 @@ impl Host {
             dark: false,
             quit: false,
             geometry: false,
+            restore_focus: false,
         }
     }
     fn save_position(&mut self) {
@@ -128,12 +171,15 @@ impl Host {
         } else if !main {
             s.focus()
         }
-        self.nodes.clear();
-        self.input = Input::default();
         self.active.mem.reveal.clear();
         self.app.browser.reveal = false;
         self.active.mem.popup = 0;
         self.active.mem.seen.clear();
+        self.reset_scene();
+    }
+    fn reset_scene(&mut self) {
+        self.nodes.clear();
+        self.input = Input::default();
         self.redraw.store(true, Ordering::Release);
     }
     fn close(&mut self, window: Window) {
@@ -143,6 +189,12 @@ impl Host {
         }
         if self.active.window == window {
             if let Some(parent) = self.stack.pop() {
+                if self.active.embedded {
+                    self.active = parent;
+                    self.restore_focus = true;
+                    self.reset_scene();
+                    return;
+                }
                 if self.shell.maximized() {
                     self.shell.maximize(false)
                 }
@@ -154,6 +206,32 @@ impl Host {
         }
     }
     fn open(&mut self, window: Window, opts: Options) {
+        if self.active.embedded && window != self.active.window {
+            self.app.dismiss_palette();
+            self.close(self.active.window);
+        }
+        // Keep the window's native placement, title and maximize state while
+        // searching in the app. Tray and external fill requests stay detached.
+        if window == crate::palette::window()
+            && self.active.window == Window::MAIN
+            && self.visible
+            && (self.shell.hwnd().is_none() || self.shell.focused())
+            && self
+                .app
+                .palette
+                .as_ref()
+                .is_some_and(|p| p.anchor.is_none() && p.context.is_none() && !p.fill_only)
+        {
+            self.active.mem.reveal.clear();
+            self.active.mem.popup = 0;
+            self.app.browser.reveal = false;
+            let mut panel = Surface::new(window, opts);
+            panel.embedded = true;
+            self.stack.push(std::mem::replace(&mut self.active, panel));
+            self.shell.set_drag_regions(&[], &[]);
+            self.reset_scene();
+            return;
+        }
         if self.active.window != window {
             if let Some(index) = self.stack.iter().position(|s| s.window == window) {
                 while self.stack.len() > index {
@@ -233,6 +311,14 @@ impl Host {
         self.apply(output)
     }
     fn sync_regions(&mut self) {
+        if self.active.embedded {
+            return;
+        }
+        if self.nodes.iter().any(|n| n.backdrop != 0) {
+            // The whole title bar belongs to the scrim until dismissal.
+            self.shell.set_drag_regions(&[], &[]);
+            return;
+        }
         let mut drags = vec![];
         let mut controls = vec![];
         for n in &self.nodes {
@@ -248,6 +334,26 @@ impl Host {
             }
         }
         self.shell.set_drag_regions(&drags, &controls)
+    }
+    fn covered_main(&mut self, size: (f32, f32)) -> (Vec<Node>, Option<Duration>) {
+        let main = self.stack.last_mut().expect("palette has a parent");
+        let mut ui = Ui::new(
+            &mut main.mem,
+            Input::default(),
+            size,
+            Window::MAIN,
+            crate::theme(self.dark),
+            self.wake.clone(),
+        );
+        ui.shell = self.shell.hwnd().map(|_| &self.shell);
+        ui.scale = self.shell.scale();
+        self.app.main_frame(&mut ui);
+        let (mut nodes, _, after) = ui.finish();
+        for node in &mut nodes {
+            node.flags &= !FOCUS;
+            node.select_all = false;
+        }
+        (nodes, after)
     }
     fn tick(&mut self, width: u64, height: u64, dark: bool) -> u64 {
         let first = self.shell.hwnd().is_none();
@@ -271,6 +377,7 @@ impl Host {
         // Secret visibility belongs to the active, focused surface only.
         if !focused && self.focused {
             self.active.mem.reveal.clear();
+            self.active.mem.popup_press = None;
             self.app.browser.reveal = false;
         }
         if self.shell.take_close() {
@@ -316,17 +423,30 @@ impl Host {
             || !input.keys.is_empty()
             || input.file_dialog.is_some()
             || !input.dropped.is_empty();
+        let (mut nodes, background_after) = if self.active.embedded {
+            self.covered_main(size)
+        } else {
+            (Vec::new(), None)
+        };
+        let ui_size = if self.active.embedded {
+            let (w, h) = self.active.opts.size;
+            (w as f32, h as f32)
+        } else {
+            size
+        };
         let mut ui = Ui::new(
             &mut self.active.mem,
             input,
-            size,
+            ui_size,
             window,
             crate::theme(dark),
             self.wake.clone(),
         );
         ui.shell = self.shell.hwnd().map(|_| &self.shell);
         ui.scale = self.shell.scale();
-        if window == crate::settings::window() {
+        if self.active.embedded {
+            draw_palette(&mut self.app, &mut ui, &mut self.active.opts.size, size);
+        } else if window == crate::settings::window() {
             let t = ui.theme();
             ui.column().fill().bg(t.background).children(|ui| {
                 ui.row()
@@ -356,11 +476,31 @@ impl Host {
         } else {
             self.app.ui(&mut ui)
         }
-        let (nodes, out, after) = ui.finish();
-        self.nodes = nodes;
+        let (mut foreground, out, after) = ui.finish();
+        if std::mem::take(&mut self.restore_focus)
+            && window == Window::MAIN
+            && let Some(n) = foreground
+                .iter_mut()
+                .find(|n| n.id == self.active.mem.focus)
+        {
+            n.flags |= FOCUS;
+        }
+        if nodes.is_empty() {
+            self.nodes = foreground;
+        } else {
+            for n in &mut foreground {
+                n.end += nodes.len();
+            }
+            nodes.append(&mut foreground);
+            self.nodes = nodes;
+        }
         // Keep idle lock, clipboard and pending work deadlines live on every surface.
         let tick = Duration::from_secs(1);
-        self.next = now + after.unwrap_or(tick).min(tick);
+        self.next = now
+            + after
+                .unwrap_or(tick)
+                .min(background_after.unwrap_or(tick))
+                .min(tick);
         self.apply(out);
         // The first measured pass supplies the real space available to
         // responsive grids, sliders and anchored layers.
@@ -369,9 +509,55 @@ impl Host {
         }
         if self.quit { 2 } else { 1 }
     }
+    fn language_tag(&self) -> &str {
+        self.app
+            .desktop
+            .initial_language
+            .as_deref()
+            .unwrap_or_else(|| crate::lang::current().tag())
+    }
     fn event(&mut self, kind: u64, id: u64, v: u64, text: &str) {
+        // Startup only. The renderer resolves the saved tag through Dracula
+        // before any translated widgets or the native tray are created.
+        if kind == 14 {
+            if self.app.desktop.initial_language.take().is_some()
+                && let Some(language) = crate::lang::Language::canonical(text)
+            {
+                crate::lang::select(language);
+            }
+            return;
+        }
         let mem = &mut self.active.mem;
-        let n = self.nodes.iter().find(|n| n.id == id);
+        if matches!(kind, 15 | 16) {
+            if !self.active.embedded {
+                mem.popup_pointer(
+                    &self.nodes,
+                    &mut self.input,
+                    kind == 15,
+                    id as f32 - 10000.,
+                    v as f32 - 10000.,
+                );
+            }
+            return;
+        }
+        if self.active.embedded && kind != 13 && kind != 8 && !mem.seen.contains(&id) {
+            if kind == 12
+                && let Some(main) = self.stack.last_mut()
+            {
+                main.mem.offsets.insert(id, v as usize);
+            }
+            return;
+        }
+        // A late activation from a previously focused control must never
+        // reach an action covered by a menu or confirmation dialog.
+        let scope = if matches!(kind, 1 | 2 | 3 | 5 | 6 | 11)
+            && let Some(front) = self.nodes.iter().rposition(|n| n.backdrop != 0)
+        {
+            &self.nodes[front..self.nodes[front].end]
+        } else {
+            self.nodes.as_slice()
+        };
+        let n = scope.iter().find(|n| n.id == id);
         if !matches!(kind, 4 | 8 | 9 | 10 | 12 | 13) && n.is_none_or(|n| n.flags & DISABLED != 0) {
             return;
         }
@@ -474,6 +660,10 @@ pub extern "C" fn bw_init() -> u64 {
                 crate::settings::window(),
                 crate::settings::options().size(w, h),
             );
+        } else if mode.ends_with("overlay") {
+            state.app.open_palette();
+            state.app.palette.as_mut().unwrap().query = "#Engineering type:login git".into();
+            state.open(crate::palette::window(), crate::palette::options());
         } else if mode.ends_with("palette") {
             state.app.open_palette();
             state.app.palette.as_mut().unwrap().query = "#Engineering type:login git".into();
@@ -501,7 +691,12 @@ pub extern "C" fn bw_tick(w: u64, h: u64, dark: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn bw_bounds(id: u64, x: u64, y: u64, w: u64, h: u64) {
     host(|s| {
-        s.active.mem.bounds.insert(
+        let surface = if s.active.embedded && !s.active.mem.seen.contains(&id) {
+            s.stack.last_mut().expect("palette has a parent")
+        } else {
+            &mut s.active
+        };
+        surface.mem.bounds.insert(
             id,
             Rect {
                 x: x as f32 - 10000.,
@@ -584,8 +779,20 @@ pub extern "C" fn bw_get(index: u64, field: u64) -> u64 {
             .into()
         }
         22 => s.shell.dark().into(),
-        33 => s.active.opts.size.0 as u64,
-        34 => s.active.opts.size.1 as u64,
+        38 => s.shell.reduced_motion().into(),
+        39 => s.language_tag().len() as u64,
+        33 | 34 => {
+            let frame = if s.active.embedded {
+                s.stack.last().unwrap()
+            } else {
+                &s.active
+            };
+            if field == 33 {
+                frame.opts.size.0 as u64
+            } else {
+                frame.opts.size.1 as u64
+            }
+        }
         35 => BRAND_PNG.len() as u64,
         #[cfg(feature = "ui-fixture")]
         37 => std::env::var("BLOODWARDEN_UI_FIXTURE")
@@ -599,6 +806,7 @@ pub unsafe extern "C" fn bw_text(index: u64, field: u64, out: *mut u8, len: usiz
     host(|s| {
         let text = match field {
             35 => BRAND_PNG,
+            39 => s.language_tag().as_bytes(),
             _ => match s.nodes.get(index as usize) {
                 Some(node) => node.string(field).as_bytes(),
                 None => return 0,
@@ -617,6 +825,166 @@ pub unsafe extern "C" fn bw_text(index: u64, field: u64, out: *mut u8, len: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A tiny in-memory scene exercises the native event bridge without an
+    // HWND, file picker, or any persisted vault state.
+    fn menus(host: &mut Host, value: &mut u8) -> (u64, u64, u64) {
+        let mut ui = Ui::new(
+            &mut host.active.mem,
+            std::mem::take(&mut host.input),
+            (700., 480.),
+            Window::MAIN,
+            crate::theme(false),
+            host.wake.clone(),
+        );
+        let a = ui.button("Create").icon(IconName::Plus).response();
+        ui.dropdown_menu(&a).children(|ui| {
+            ui.menu_item("Create entry");
+        });
+        let b = ui.select(value, &[(0, "Name"), (1, "Date")]).response();
+        let action = ui.button("Delete").response();
+        assert!(!action.clicked());
+        ui.context_menu(&action).children(|ui| {
+            ui.menu_item("Details");
+        });
+        ui.dialog("confirm").children(|ui| {
+            ui.text("Confirm");
+        });
+        host.nodes = ui.finish().0;
+        for (id, x) in [(a.id, 0.), (b.id, 80.), (action.id, 160.)] {
+            host.active.mem.bounds.insert(
+                id,
+                Rect {
+                    x,
+                    y: 0.,
+                    w: 72.,
+                    h: 28.,
+                },
+            );
+        }
+        (a.id, b.id, action.id)
+    }
+
+    fn backdrop_click(host: &mut Host, down_x: u64, up_x: u64) {
+        let panel = hash((host.active.mem.popup, "popup"));
+        host.event(15, 10000 + down_x, 10014, "");
+        host.event(1, panel, 0, "");
+        host.event(16, 10000 + up_x, 10014, "");
+    }
+
+    #[test]
+    fn backdrop_switches_only_menu_triggers_and_selection_dismisses() {
+        let mut host = Host::new(Bloodwarden::new());
+        let mut value = 0;
+        let (a, b, action) = menus(&mut host, &mut value);
+        host.event(1, a, 0, "");
+        menus(&mut host, &mut value);
+        assert_eq!(host.active.mem.popup, a);
+        backdrop_click(&mut host, 100, 102);
+        menus(&mut host, &mut value);
+        assert_eq!(host.active.mem.popup, b);
+        assert_eq!(host.nodes.iter().filter(|n| n.backdrop == 1).count(), 1);
+        let choice = host.nodes.iter().find(|n| n.label == "Date").unwrap().id;
+        host.event(1, choice, 0, "");
+        menus(&mut host, &mut value);
+        assert_eq!(value, 1);
+        assert_eq!(host.active.mem.popup, 0);
+        assert!(!host.nodes.iter().any(|n| n.backdrop != 0));
+
+        // Same trigger, plain context-enabled button, drag across controls,
+        // and a long drag within the second trigger all dismiss only.
+        for (down, up) in [(20, 20), (180, 180), (180, 100), (92, 134)] {
+            host.event(1, a, 0, "");
+            menus(&mut host, &mut value);
+            host.event(1, action, 0, "");
+            assert_eq!(host.input.click, 0);
+            backdrop_click(&mut host, down, up);
+            menus(&mut host, &mut value);
+            assert_eq!(host.active.mem.popup, 0);
+        }
+    }
+
+    #[test]
+    fn backdrop_rejects_disabled_stale_and_modal_targets() {
+        let mut host = Host::new(Bloodwarden::new());
+        let mut value = 0;
+        let (a, b, action) = menus(&mut host, &mut value);
+        host.event(1, a, 0, "");
+        menus(&mut host, &mut value);
+        host.nodes.iter_mut().find(|n| n.id == b).unwrap().flags |= DISABLED;
+        backdrop_click(&mut host, 100, 100);
+        menus(&mut host, &mut value);
+        assert_eq!(host.active.mem.popup, 0);
+
+        // Escape between down and up cancels a pending switch. A keyboard
+        // activation has no pointer pair and cannot reuse the old position.
+        host.event(1, a, 0, "");
+        menus(&mut host, &mut value);
+        host.event(15, 10100, 10014, "");
+        host.event(13, 27, 0, "");
+        menus(&mut host, &mut value);
+        assert!(host.active.mem.popup_press.is_none());
+        host.event(1, a, 0, "");
+        menus(&mut host, &mut value);
+        host.event(1, hash((a, "popup")), 0, "");
+        host.event(16, 10100, 10014, "");
+        menus(&mut host, &mut value);
+        assert_eq!(host.active.mem.popup, 0);
+
+        host.active.mem.dialog = hash("confirm");
+        menus(&mut host, &mut value);
+        host.event(1, action, 0, "");
+        assert_eq!(host.input.click, 0);
+        host.event(1, b, 0, "");
+        assert_eq!(host.input.click, 0);
+        menus(&mut host, &mut value);
+        assert_eq!(host.active.mem.dialog, hash("confirm"));
+        assert_eq!(host.active.mem.popup, 0);
+    }
+
+    #[test]
+    fn palette_dismissal_keeps_main_placement_and_masks_revealed_fields() {
+        let mut host = Host::new(Bloodwarden::new());
+        host.active.opts.size = (1240, 740);
+        host.active.pos = Some((-1350., 58.));
+        host.active.max = true;
+        host.active.mem.reveal.insert(7);
+        host.app.open_palette();
+        host.open(crate::palette::window(), crate::palette::options());
+        assert!(host.active.embedded);
+        assert!(host.stack[0].mem.reveal.is_empty());
+        host.tick(1240, 740, false);
+        let overlay = host.nodes.iter().find(|n| n.backdrop == 1).unwrap().id;
+        host.event(1, overlay, 0, "");
+        host.tick(1240, 740, false);
+        assert_eq!(host.active.window, Window::MAIN);
+        assert!(!host.app.floating() && host.visible && !host.quit);
+        assert_eq!(host.active.pos, Some((-1350., 58.)));
+        assert_eq!(host.active.opts.size, (1240, 740));
+        assert!(host.active.max && host.stack.is_empty());
+    }
+
+    #[test]
+    fn hidden_vault_and_external_actions_use_a_detached_palette() {
+        for (visible, anchored, fill) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let mut host = Host::new(Bloodwarden::new());
+            host.visible = visible;
+            host.app.open_palette();
+            let panel = host.app.palette.as_mut().unwrap();
+            panel.anchor = anchored.then_some((17, 42));
+            panel.fill_only = fill;
+            host.open(crate::palette::window(), crate::palette::options());
+            assert!(!host.active.embedded);
+            host.app.dismiss_palette();
+            host.close(crate::palette::window());
+            assert_eq!(host.active.window, Window::MAIN);
+            assert_eq!(host.visible, visible);
+        }
+    }
 
     #[test]
     fn blood_key_chords_exclude_typing_and_repeated_submission() {

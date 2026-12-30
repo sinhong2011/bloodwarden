@@ -295,15 +295,17 @@ impl Bloodwarden {
                         .rounded(18)
                         .bg(graphite::strong(t))
                         .children(|ui| {
-                            ui.icon(I::Search).square(15).text_color(t.muted_foreground);
+                            ui.icon(I::Search).square(16).text_color(t.ring);
                             if ui
                                 .text_input(&mut p.query)
                                 .w_fill()
                                 .unframed()
+                                .clearable()
                                 .autofocus()
                                 .placeholder(crate::lang::localized!(
                                     "搜尋此保險庫",
-                                    "Search this vault"
+                                    "Search this vault",
+                                    "搜索此密码库"
                                 ))
                                 .aria_label(tr("搜尋登入帳號"))
                                 .response()
@@ -355,9 +357,24 @@ impl Bloodwarden {
                         248 + height + site_height + if ssh.is_some() { 43 } else { 0 },
                     );
                     ui.column().w_fill().h(height).gap(2).children(|ui| {
-                        if items.is_empty() {
+                        if items.is_empty() && !p.query.trim().is_empty() {
+                            empty_search(ui, height);
+                        } else if items.is_empty() {
+                            let empty = match p.shelf {
+                                0 => crate::lang::localized!(
+                                    "還沒有我的最愛",
+                                    "No favorites yet",
+                                    "暂无收藏"
+                                ),
+                                1 => crate::lang::localized!(
+                                    "還沒有動態驗證碼",
+                                    "No verification codes yet",
+                                    "暂无动态验证码"
+                                ),
+                                _ => tr("沒有符合的項目").to_owned(),
+                            };
                             ui.spacer();
-                            ui.text(tr("沒有符合的項目"))
+                            ui.text(empty)
                                 .muted()
                                 .text_sm()
                                 .w_fill()
@@ -371,6 +388,7 @@ impl Bloodwarden {
                             .take(visible)
                         {
                             let selected = p.selected == n;
+                            let bg = if selected { t.selection } else { t.surface };
                             let (_, hit) = ui
                                 .row()
                                 .items_center()
@@ -379,12 +397,17 @@ impl Bloodwarden {
                                 .gap(7)
                                 .w_fill()
                                 .rounded(9)
-                                .bg(if selected { t.selection } else { t.surface })
-                                .hover(|s| s.bg(t.selection))
+                                .bg(bg)
+                                .border(i32::from(selected), t.ring.alpha(0.24))
+                                .hover(|s| s.bg(bg.mix(t.accent, 0.08)))
                                 .children_with_response(|ui| {
                                     graphite::tile(ui, i, 28);
                                     ui.column().w_fill().gap(0).children(|ui| {
-                                        ui.text(&i.name).w_fill().truncate().tooltip(&i.name);
+                                        let title =
+                                            ui.text(&i.name).w_fill().truncate().tooltip(&i.name);
+                                        if selected {
+                                            title.font_semibold();
+                                        }
                                         if !i.get("username").is_empty() {
                                             ui.text(i.get("username"))
                                                 .w_fill()
@@ -505,6 +528,7 @@ impl Bloodwarden {
                             crate::lang::localized!(
                                 "同步檢查 · {} 秒前",
                                 "Checked {}s ago",
+                                "同步检查 · {} 秒前",
                                 c.sync.last.elapsed().as_secs()
                             )
                         };

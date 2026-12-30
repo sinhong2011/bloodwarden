@@ -86,9 +86,8 @@ fn dispatch(cmd: Command) {
         }
     });
 }
-fn menu(hwnd: HWND) {
-    use crate::lang::tr;
-    let labels = [
+fn menu_commands() -> [(&'static str, Command); 7] {
+    [
         ("顯示 Bloodwarden", Command::Show),
         ("命令面板", Command::Palette),
         ("立即同步", Command::Sync),
@@ -96,7 +95,13 @@ fn menu(hwnd: HWND) {
         ("複製新密碼", Command::Generate),
         ("隱藏到系統匣", Command::Hide),
         ("結束 Bloodwarden", Command::Quit),
-    ];
+    ]
+}
+
+fn menu(hwnd: HWND) {
+    let labels = menu_commands();
+    // Sample once. A concurrent preference change must not mix two locales.
+    let language = crate::lang::current();
     // Popup and owner are both created on this thread and live through TrackPopupMenu.
     unsafe {
         let menu = CreatePopupMenu();
@@ -107,7 +112,7 @@ fn menu(hwnd: HWND) {
             if i == 6 {
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
             }
-            let mut title = tr(label).to_owned();
+            let mut title = language.translate(label).to_owned();
             if let Some(index) = hotkeys::ACTIONS.iter().position(|t| t == label)
                 && let Some((_, combo)) = BINDINGS.with_borrow(|b| b[index])
             {
@@ -297,4 +302,51 @@ impl Drop for Tray {
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn i18n_tray_commands_keep_their_ids_and_shortcut_keys() {
+    use crate::lang::Language;
+    let commands = menu_commands();
+    let titles = |lang: Language| commands.each_ref().map(|(key, _)| lang.translate(key));
+    assert_eq!(
+        titles(Language::Hant),
+        [
+            "顯示 Bloodwarden",
+            "命令面板",
+            "立即同步",
+            "鎖定所有保險庫",
+            "複製新密碼",
+            "隱藏到系統匣",
+            "結束 Bloodwarden"
+        ]
+    );
+    assert_eq!(
+        titles(Language::Hans),
+        [
+            "显示 Bloodwarden",
+            "命令面板",
+            "立即同步",
+            "锁定所有密码库",
+            "复制新密码",
+            "隐藏到系统托盘",
+            "退出 Bloodwarden"
+        ]
+    );
+    assert_eq!(
+        titles(Language::English),
+        [
+            "Show Bloodwarden",
+            "Command palette",
+            "Sync now",
+            "Lock all vaults",
+            "Copy a new password",
+            "Hide to tray",
+            "Quit Bloodwarden"
+        ]
+    );
+    assert!(matches!(commands[3].1, Command::Lock));
+    assert!(matches!(commands[6].1, Command::Quit));
+    assert!(hotkeys::ACTIONS.contains(&commands[1].0));
 }

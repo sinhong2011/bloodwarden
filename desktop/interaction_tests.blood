@@ -1,5 +1,20 @@
 namespace bloodwarden
 
+test "Dracula resolves preferences and labels blank fields without exposing input" {
+    assert app_locale("") == .ZhHant && app_locale("zh-TW") == .ZhHant
+    assert app_locale("zh_HK.UTF-8") == .ZhHant && app_locale("zh-Hans-HK") == .ZhHans
+    assert app_locale("zh-CN") == .ZhHans && app_locale("en-US") == .En
+    let n = Widget { index:0,id:1,kind:INPUT,key:"x",path:ui.key("x"),end:1,flags:REVEALED,text:"private" }
+    assert n.name().is_empty()
+    assert field_label(.ZhHant, n) == "密碼"
+    assert field_label(.ZhHans, n) == "密码"
+    assert field_label(.En, n) == "Password"
+    n.kind = NOTES
+    assert field_label(.ZhHant, n) == "筆記"
+    assert field_label(.ZhHans, n) == "笔记"
+    assert field_label(.En, n) == "Notes"
+}
+
 test "masked editing counts Unicode scalars regardless of their UTF-8 length" {
     let f = line("•••")
     let change = ui.FieldChange {
@@ -92,6 +107,8 @@ test "Blood scene resolves panel paths, pointer actions, and modal isolation" {
     s.items.push(Widget {index:1,id:2,kind:BUTTON,key:"2",path:path.child("2"),end:2,w:150,h:40,text:"Unlock"})
     s.items.push(Widget {index:2,id:3,kind:BRAND,key:"3",path:path.child("3"),end:3,w:42,h:42})
     let scene = ui.Scene.open<Msg>(128,640.0,480.0)
+    // Check hit targets at their final coordinates, after the popup transition.
+    scene.prefer(.Instant)
     let sh = ui.FakeShell {}
     let _ = scene.step_with(s,mut sh,ui.OutlineText {},draw)
     assert scene.rect_of(path.child("2")) is .Some(r) && r.w == 150.0 && r.h == 40.0
@@ -183,19 +200,78 @@ test "centered overflow menus have independent scroll geometry and remain reacha
     assert scene.scroll_of(panel) == 150.0
 }
 
+test "folder disclosure has an independent action inside the selected row" {
+    let path = root().child("body").child("folder")
+    let s = State {}
+    s.items.push(Widget { index:0, id:1, kind:ROW, key:"folder", path, end:3,
+        w:184, h:34, bg:0x492735ff, flags:ACTION | CENTER | TREE_MOTION })
+    s.items.push(Widget { index:1, id:2, kind:LABEL, key:"name", path:path.child("name"),
+        end:2, w:FILL, text:"Personal" })
+    s.items.push(Widget { index:2, id:3, kind:ICON, key:"arrow", path:path.child("arrow"),
+        end:3, w:26, h:26, flags:ACTION, text:"›", label:"Expand Personal" })
+    let scene = ui.Scene.open<Msg>(64, 200.0, 100.0)
+    render_test(mut scene,s)
+    assert dracula.testing.click(mut scene, mut s, path.child("arrow"), draw, pressed)
+    assert s.focus == 3
+    assert dracula.testing.click(mut scene, mut s, path, draw, pressed)
+    assert s.focus == 1
+}
+
+test "clickable rows transition selection and settle without another host update" {
+    let s = State {}
+    let scene = ui.Scene.open<Msg>(64,200.0,100.0)
+    let path = root().child("body").child("row")
+    s.items.push(Widget {index:0,id:1,kind:ROW,key:"row",path,end:1,w:180,h:34,flags:ACTION})
+    scene.input_with(mut s,.Tick { now_ns:1000000 },draw,pressed)
+    render_test(mut scene,s)
+    s.items[0].bg = 0x492735ff
+    render_test(mut scene,s)
+    assert scene.wants_frame_now()
+    scene.input_with(mut s,.Tick { now_ns:1000000000 },draw,pressed)
+    render_test(mut scene,s)
+    assert !scene.wants_frame_now()
+}
+
+test "a pane enters once, interrupted navigation never keeps the old pane" {
+    for pref in [ui.MotionPref.Full, ui.MotionPref.Instant] {
+        let s = State {}
+        let scene = ui.Scene.open<Msg>(64, 200.0, 100.0)
+        scene.prefer(pref)
+        let body = root().child("body")
+        scene.input_with(mut s, .Tick { now_ns: 1000000 }, draw, pressed)
+        render_test(mut scene,s)
+        for i in 1u64..3u64 {
+            let key = "pane-${i}"
+            let path = body.child(key)
+            s.items.clear()
+            s.items.push(Widget { index:0, id:i, kind:COLUMN, key:move key, path, end:1,
+                w:160, h:90, flags:PANE_ENTER, bg:0x323038ff })
+            scene.input_with(mut s, .Tick { now_ns: i * 20000000 }, draw, pressed)
+            render_test(mut scene,s)
+            let .Some(index) = scene.slab.shown.find(path) else { assert false; return }
+            let alpha = scene.slab.shown.alpha[index]
+            if pref is .Full { assert alpha < 1.0 && scene.wants_frame_now() }
+            else { assert alpha == 1.0 && !scene.wants_frame_now() }
+            if i == 2 { assert scene.slab.shown.find(body.child("pane-1")) is .None }
+        }
+        scene.input_with(mut s, .Tick { now_ns: 1000000000 }, draw, pressed)
+        render_test(mut scene,s)
+        assert !scene.wants_frame_now()
+        assert scene.slab.shown.find(body.child("pane-2")) is .Some(last) && scene.slab.shown.alpha[last] == 1.0
+    }
+}
+
 test "IME candidate input is separate from shortcut submission" {
+    let pump = dracula.Pump.ordered(.IncludeHandled)
     let ev = ui.engine.HostEvent { kind:ui.engine.EV_PREEDIT,mods:3u32,a:0,b:3,t_ns:0u64 }
-    assert composition(false,ev)
-    ev.kind = ui.engine.EV_KEY
-    ev.a = ui.engine.HOST_KEY_ENTER
-    assert composition(true,ev)
-    ev.kind = ui.engine.EV_COMMIT
-    assert !composition(true,ev)
-    ev.kind = ui.engine.EV_BLUR
-    assert !composition(true,ev)
-    ev.kind = ui.engine.EV_PREEDIT
-    ev.mods = 0u32
-    assert !composition(true,ev)
+    let enter = ui.engine.HostEvent { kind:ui.engine.EV_KEY, mods:0u32, a:ui.engine.HOST_KEY_ENTER, b:0, t_ns:0u64 }
+    for stop in [ui.engine.EV_COMMIT, ui.engine.EV_BLUR, ui.engine.EV_PREEDIT] {
+        assert pump.observe(ev, false) is .None
+        assert pump.observe(enter, false) is .None
+        let end = ui.engine.HostEvent { kind:stop, mods:0u32, a:0, b:0, t_ns:0u64 }
+        assert pump.observe(end, false) is .None
+        assert pump.observe(enter, true) == .Shortcut { code: ui.engine.HOST_KEY_ENTER, mods: 0u32 }
+    }
 }
 
 test "generator slider keyboard steps change a single integer across each range" {
@@ -319,7 +395,7 @@ test "field pointer focus, Ctrl+A, IME, Shift+Left and undo update the selection
     assert s.editors[0].value() == "新"
     field_input(mut scene,mut s,.Key {key:.Char {ch:'z'},mods:.{cmd:true}})
     assert s.editors[0].value() == "新👩‍💻"
-    field_input(mut scene,mut s,.Key {key:.Char {ch:'y'},mods:.{cmd:true}})
+    field_input(mut scene,mut s,.Key {key:.Char {ch:'z'},mods:.{cmd:true,shift:true}})
     assert s.editors[0].value() == "新"
 }
 

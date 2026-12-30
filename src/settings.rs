@@ -169,7 +169,7 @@ impl Bloodwarden {
             },
             |app, ui| {
                 let pane = app.settings_tab;
-                ui.column().fill().p(18).gap(16).children(|ui| {
+                ui.column().pane(pane).fill().p(18).gap(16).children(|ui| {
                     ui.heading(tr(PANES.iter().find(|x| x.0 == pane).unwrap().1));
                     ui.key(pane, |ui| {
                         ui.scroll().fill().gap(12).pr(12).children(|ui| {
@@ -337,7 +337,7 @@ impl Bloodwarden {
                     } else {
                         ui.text(crate::lang::localized!(
                             "找不到瀏覽器擴充套件。請將 extension 資料夾放在 Bloodwarden.exe 旁。",
-                            "Browser extension missing. Place the extension folder beside Bloodwarden.exe."
+                            "Browser extension missing. Place the extension folder beside Bloodwarden.exe.", "找不到浏览器扩充套件。请将 extension 文件夹放在 Bloodwarden.exe 旁。"
                         )).text_sm().w_fill().text_color(t.warning);
                     }
                 }

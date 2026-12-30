@@ -129,41 +129,33 @@ impl<'b, 'a, T: PartialEq + Hash> Branch<'_, 'b, 'a, T> {
         let token = hash((ui.group, &self.key, "folder"));
         let mut open = self.open ^ ui.mem.expanded.contains(&token);
         let r = ui.key(token, |ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .pl((*depth * 12).min(80))
-                .children(|ui| {
-                    if branch
-                        && ui
-                            .button(&self.label)
-                            .icon(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .small()
-                            .icon_only()
-                            .ghost()
-                            .w(20)
-                            .clicked()
-                    {
-                        open = !open;
-                        if !ui.mem.expanded.remove(&token) {
-                            ui.mem.expanded.insert(token);
-                        }
+            // Indent the contents, keeping the same full-width hit area as other
+            // navigation rows. Reserve space for a title even in a narrow pane.
+            let indent = (*depth * 16).min((ui.available as i32 - 112).clamp(32, 96));
+            let mut row = ui
+                .nav(&self.label, selected.as_ref() == Some(&self.key))
+                .icon(self.icon)
+                .pl(10 + indent);
+            row.n().role = Some(Role::TreeItem);
+            if branch {
+                let disclosure = row.n().child_id("tail");
+                if !row.ui.disabled && row.ui.input.click == disclosure {
+                    open = !open;
+                    if !row.ui.mem.expanded.remove(&token) {
+                        row.ui.mem.expanded.insert(token);
                     }
-                    let mut b = ui
-                        .nav(&self.label, selected.as_ref() == Some(&self.key))
-                        .icon(self.icon);
-                    b.n().role = Some(Role::TreeItem);
-                    let r = b.response();
-                    if r.clicked {
-                        **selected = Some(self.key)
-                    }
-                    r
-                })
+                }
+                row = row.pr(4).icon_end(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                });
+            }
+            row.response()
         });
+        if r.clicked {
+            **selected = Some(self.key)
+        }
         if branch && open {
             *depth += 1;
             children(self.tree);
@@ -227,6 +219,88 @@ impl Toast<'_> {
         *self.ink = self.t.danger
     }
 }
+pub(super) struct PopupPress {
+    popup: u64,
+    trigger: u64,
+    x: f32,
+    y: f32,
+}
+
+impl Memory {
+    // The backdrop owns the click. Only an explicitly registered, visible
+    // primary trigger may replace a menu. Never synthesize an action click.
+    fn popup_target(&self, nodes: &[Node], x: f32, y: f32) -> Option<u64> {
+        let hit = |n: &Node| self.bounds.get(&n.id).is_some_and(|r| r.contains(x, y));
+        let panel = hash((self.popup, "popup"));
+        if self.popup == 0 || self.dialog != 0 {
+            return None;
+        }
+        // The status bar is a passive overlay with its own menu buttons.
+        // Do not reach through it to a visually covered row in the vault.
+        let mut scope = 0..nodes.len();
+        let mut mounted = false;
+        for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.kind == OVERLAY) {
+            if n.backdrop != 0 {
+                if n.id != panel || n.backdrop != 1 || hit(n) {
+                    return None;
+                }
+                mounted = true;
+            } else if hit(n) {
+                scope = i + 1..n.end;
+            }
+        }
+        if !mounted {
+            return None;
+        }
+        let i = scope.rfind(|&i| {
+            let n = &nodes[i];
+            (n.flags & (CLICK | DRAG | CONTEXT) != 0
+                || matches!(n.kind, FIELD | MULTILINE | SLIDER))
+                && hit(n)
+        })?;
+        let n = &nodes[i];
+        if !n.menu_trigger || n.flags & DISABLED != 0 || n.id == self.popup {
+            return None;
+        }
+        // Scrolled-out controls still have layout rectangles. A control
+        // must be visible through each of its containing scroll viewports.
+        if nodes[..i]
+            .iter()
+            .any(|p| p.end > i && matches!(p.kind, OVERLAY | SCROLL) && !hit(p))
+        {
+            return None;
+        }
+        Some(n.id)
+    }
+
+    pub(super) fn popup_pointer(
+        &mut self,
+        nodes: &[Node],
+        input: &mut Input,
+        down: bool,
+        x: f32,
+        y: f32,
+    ) {
+        if down {
+            self.popup_press = self.popup_target(nodes, x, y).map(|trigger| PopupPress {
+                popup: self.popup,
+                trigger,
+                x,
+                y,
+            });
+        } else if let Some(start) = self.popup_press.take()
+            && start.popup == self.popup
+            && input.click == hash((self.popup, "popup"))
+            && (start.x - x).abs() <= 4.
+            && (start.y - y).abs() <= 4.
+            && self.popup_target(nodes, x, y) == Some(start.trigger)
+        {
+            input.click = 0;
+            self.popup = start.trigger;
+        }
+    }
+}
+
 pub struct Popup<'b, 'a> {
     ui: &'b mut Ui<'a>,
     id: u64,
@@ -265,7 +339,7 @@ impl<'a> Popup<'_, 'a> {
             return None;
         }
         let id = hash((self.id, "popup"));
-        if ui.input.click == id {
+        if !self.modal && ui.input.click == id {
             *active = 0;
             return None;
         }
@@ -407,6 +481,7 @@ impl<'a> Ui<'a> {
         let t = self.theme;
         let mut b = self.button(label).ghost().w_fill().px(10).h(34);
         b.n().flags &= !CENTER;
+        b.n().flags |= TREE_MOTION;
         b.n().role = Some(Role::Link);
         if active {
             b = b.bg(t.selection).text_color(t.ring).font_semibold()
@@ -554,13 +629,18 @@ impl<'a> Ui<'a> {
         self.menu(r, self.input.secondary == r.id)
     }
     pub fn dropdown_menu(&mut self, r: &Response) -> Popup<'_, 'a> {
+        self.nodes[r.index].menu_trigger = true;
         self.menu(r, r.clicked)
     }
     pub fn popover(&mut self, r: &Response) -> Popup<'_, 'a> {
-        self.menu(r, r.clicked)
+        self.dropdown_menu(r)
     }
     fn menu(&mut self, r: &Response, active: bool) -> Popup<'_, 'a> {
-        if active {
+        if self.nodes[r.index].flags & DISABLED != 0 {
+            if self.mem.popup == r.id {
+                self.close_popover();
+            }
+        } else if active {
             self.mem.popup = if self.mem.popup == r.id { 0 } else { r.id };
         }
         Popup {

@@ -322,6 +322,69 @@ fn masked_input_edits_unicode_without_exporting_the_plaintext() {
 }
 
 #[test]
+fn tree_rows_align_and_disclosure_does_not_select_the_folder() {
+    for dark in [false, true] {
+        let theme = crate::theme(dark);
+        let mut mem = Memory::default();
+        let mut frame = |selected: &mut Option<u8>, click, disabled| {
+            let mut ui = Ui::new(
+                &mut mem,
+                Input {
+                    click,
+                    ..Default::default()
+                },
+                (155., 300.),
+                Window::MAIN,
+                theme,
+                Waker::new(|| {}),
+            );
+            ui.disabled = disabled;
+            let mut tree = ui.tree(selected);
+            tree.item(1, "Personal")
+                .default_open(true)
+                .children(|tree| {
+                    tree.item(2, "Travel").show();
+                });
+            tree.item(3, "Work").show();
+            ui.finish().0
+        };
+        let mut selected = Some(1);
+        let nodes = frame(&mut selected, 0, false);
+        let rows: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.role == Some(Role::TreeItem))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|n| n.w == FILL && n.h == 34 && n.flags & CLICK != 0)
+        );
+        assert_eq!(rows[0].bg, theme.selection);
+        assert_eq!(rows[0].pad[2], rows[2].pad[2]);
+        assert_eq!(rows[1].pad[2], rows[0].pad[2] + 16);
+        let toggle = &nodes[rows[0].end - 1];
+        assert_eq!(toggle.role, Some(Role::Button));
+        assert_ne!(toggle.flags & CLICK, 0);
+        assert!(toggle.label.contains("Personal"));
+        assert_eq!(toggle.text, IconName::ChevronDown.glyph());
+        frame(&mut selected, rows[2].id, false);
+        assert_eq!(selected, Some(3));
+        let disabled = frame(&mut selected, toggle.id, true);
+        assert!(disabled.iter().any(|n| n.label == "Travel"));
+        let closed = frame(&mut selected, toggle.id, false);
+        assert_eq!(selected, Some(3));
+        assert!(!closed.iter().any(|n| n.label == "Travel"));
+        assert!(
+            closed
+                .iter()
+                .any(|n| n.id == toggle.id && n.text == IconName::ChevronRight.glyph())
+        );
+        let opened = frame(&mut selected, toggle.id, false);
+        assert!(opened.iter().any(|n| n.id == rows[1].id));
+    }
+}
+
+#[test]
 fn escape_dismisses_one_popup_before_reaching_an_editor() {
     let mut mem = Memory {
         popup: 1,

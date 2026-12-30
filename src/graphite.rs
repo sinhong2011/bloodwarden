@@ -152,13 +152,11 @@ pub fn identity(ui: &mut Ui<'_>, v: &Vault, i: &Item) -> crate::blood::Response 
     ui.row()
         .w_fill()
         .items_center()
-        .p(17)
-        .gap(15)
-        .rounded(18)
-        .bg(strong(t))
-        .border(1, edge(t))
+        .px(12)
+        .py(14)
+        .gap(13)
         .children_with_response(|ui| {
-            tile(ui, i, 54);
+            tile(ui, i, 48);
             ui.column().w_fill().gap(4).children(|ui| {
                 ui.text(&i.name)
                     .text_size(23)
@@ -190,14 +188,18 @@ pub fn credentials(ui: &mut Ui<'_>, _v: &Vault, i: &Item, clip: &mut Clip, revea
             .items_center()
             .px(16)
             .h(63)
-            .rounded(18)
+            .rounded(12)
             .bg(strong(t))
             .border(1, edge(t))
             .hover(|s| s.bg(t.foreground.alpha(0.14)))
             .children_with_response(|ui| {
                 ui.column().w_fill().gap(3).children(|ui| {
                     ui.text(tr("使用者名稱")).text_sm().muted();
-                    ui.text(user).font_medium().w_fill().truncate();
+                    ui.text(user)
+                        .font_medium()
+                        .text_size(15)
+                        .w_fill()
+                        .truncate();
                 });
                 button = ui
                     .button(tr("複製帳號"))
@@ -221,7 +223,7 @@ pub fn credentials(ui: &mut Ui<'_>, _v: &Vault, i: &Item, clip: &mut Clip, revea
                 let (_, r) = surface
                     .p(15)
                     .gap(7)
-                    .rounded(18)
+                    .rounded(12)
                     .bg(strong(t))
                     .border(1, edge(t))
                     .hover(|s| s.bg(t.foreground.alpha(0.14)))
@@ -261,7 +263,7 @@ pub fn credentials(ui: &mut Ui<'_>, _v: &Vault, i: &Item, clip: &mut Clip, revea
                     .h(116)
                     .p(15)
                     .gap(7)
-                    .rounded(18)
+                    .rounded(12)
                     .bg(strong(t))
                     .border(1, edge(t))
                     .hover(|s| s.bg(t.foreground.alpha(0.14)))
@@ -334,7 +336,7 @@ pub fn info_card(ui: &mut Ui<'_>, v: &Vault, i: &Item, clip: &mut Clip) -> Optio
 
     ui.column()
         .w_fill()
-        .rounded(18)
+        .rounded(12)
         .bg(strong(t))
         .border(1, edge(t))
         .gap(0)
@@ -441,9 +443,17 @@ pub fn info_card(ui: &mut Ui<'_>, v: &Vault, i: &Item, clip: &mut Clip) -> Optio
             {
                 let expired = expiry < date;
                 let msg = if expired {
-                    crate::lang::localized!("付款卡已於 {expiry} 到期", "Card expired on {expiry}")
+                    crate::lang::localized!(
+                        "付款卡已於 {expiry} 到期",
+                        "Card expired on {expiry}",
+                        "支付卡已于 {expiry} 到期"
+                    )
                 } else {
-                    crate::lang::localized!("付款卡將於 {expiry} 到期", "Card expires on {expiry}")
+                    crate::lang::localized!(
+                        "付款卡將於 {expiry} 到期",
+                        "Card expires on {expiry}",
+                        "支付卡将于 {expiry} 到期"
+                    )
                 };
                 sep(ui);
                 ui.row()
@@ -474,7 +484,8 @@ pub fn info_card(ui: &mut Ui<'_>, v: &Vault, i: &Item, clip: &mut Clip) -> Optio
                             t.danger,
                             crate::lang::localized!(
                                 "在洩漏紀錄中出現 {n} 次",
-                                "Seen in {n} data breaches"
+                                "Seen in {n} data breaches",
+                                "在泄漏纪录中出现 {n} 次"
                             ),
                             Some(health::Filter::Breached),
                         )
@@ -484,6 +495,7 @@ pub fn info_card(ui: &mut Ui<'_>, v: &Vault, i: &Item, clip: &mut Clip) -> Optio
                             crate::lang::localized!(
                                 "重複使用（共 {} 筆）",
                                 "Reused in {} items",
+                                "重复使用（共 {} 笔）",
                                 g.size
                             ),
                             Some(health::Filter::SamePassword(g.id)),
@@ -506,6 +518,7 @@ pub fn info_card(ui: &mut Ui<'_>, v: &Vault, i: &Item, clip: &mut Clip) -> Optio
                             crate::lang::localized!(
                                 "重複登入項目（共 {} 筆）",
                                 "Duplicate login ({} items)",
+                                "重复登录项目（共 {} 笔）",
                                 g.size
                             ),
                             Some(health::Filter::SameLogin(g.id)),

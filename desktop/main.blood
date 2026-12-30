@@ -5,6 +5,22 @@ fn signal(kind: u64, id: u64, value: u64) needs { Vault } {
     Vault.event(kind, id, value, empty.view_of())
 }
 
+/// A dismissible backdrop receives the action, even over another menu button.
+/// Report only its pointer transitions. Keyboard activation has no press pair.
+fn popup_pointer(s: State, scene: ui.Scene<Msg>, before: ui.Id) needs { Vault } {
+    let after = scene.pressed()
+    if before == after { return }
+    for index in s.layers {
+        let n = s.items[index]
+        if n.backdrop != 1 { continue }
+        let outside = root().child("layer${n.id}").child("outside")
+        if after == outside || before == outside {
+            signal(if after == outside { 15 } else { 16 }, offset(scene.eph.pointer_x), offset(scene.eph.pointer_y))
+            return
+        }
+    }
+}
+
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { Vault } {
     match move msg {
         .Click(id) => signal(1, id, 0)
@@ -115,31 +131,25 @@ fn restore(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> bool needs 
     }
     if changed {
         for n in s.items {
-            if n.kind == SCROLL && n.scroll > 0 && scene.scroll_range_of(n.path) is .Some(range) {
-                let target = std.f32.min((n.scroll - 1).to_f32(),range.most)
-                let dy = target - scene.scroll_of(n.path)
-                if std.f32.abs(dy) > 0.5 {
-                    let _ = scene.eph.scroll_by(n.path,dy,range.most,scene.now_ns)
-                    repaint = true
-                }
-            }
+            if n.kind == SCROLL && n.scroll > 0 &&
+                dracula.scroll_to(mut scene, n.path, (n.scroll - 1).to_f32()) { repaint = true }
         }
     }
     repaint
 }
 
-/// Process shortcuts on the same queue as edits. In particular a fast Enter
-/// cannot overtake the paste or IME commit immediately preceding it.
-fn composition(active: bool, ev: ui.engine.HostEvent) -> bool {
-    if ev.kind == ui.engine.EV_PREEDIT { return ev.mods != 0u32 }
-    if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_BLUR { return false }
-    active
+fn frame(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window, changed: bool) -> ui.engine.FrameKind needs { Vault, ui.WindowHost } {
+    dracula.step_restored(mut win, mut scene, mut s, draw,
+        |mut state, mut view| restore(mut state, mut view, changed))
 }
 
 pub fn main() -> u8 {
     provide { Vault, ui.WindowHost } {
         if Vault.init() == 0 { return 0u8 }
         defer Vault.shutdown()
+        // Resolve the registry tag once, before the host creates its native tray.
+        let initial = app_locale(read(0,39))
+        send_text(14, 0, 0, dracula.locale_tag(initial))
         let s = State { dark: Vault.get(0,22) != 0 }
         let win = ui.Window.open(1190.0,800.0,"Bloodwarden",if s.dark { .Dark } else { .Light },.Standard {})
         if !win.is_open() { return 2u8 }
@@ -147,11 +157,11 @@ pub fn main() -> u8 {
         register_icons(mut win)
         s.logo = load_brand(mut win)
         let scene = ui.Scene.open<Msg>(1024,1190.0,800.0)
-        let blank = ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64}
-        // The Windows host drains up to the requested capacity and returns
-        // immediately if further events remain. Each edit gets its own tick.
-        let composing = false
-        let events = std.buf.filled<ui.engine.HostEvent>(1,blank)
+        let reduced = Vault.get(0,38) != 0
+        if reduced { scene.prefer(.Instant) }
+        // Rust arbitrates shortcuts, including keys handled by a mounted control.
+        // One event per tick keeps paste and IME commits ahead of Enter.
+        let pump = dracula.Pump.ordered(.IncludeHandled)
         loop {
             let dark = Vault.get(0,22)
             if s.dark != (dark != 0) {
@@ -164,33 +174,30 @@ pub fn main() -> u8 {
             if status == 2 { break }
             let changed = status == 1
             if changed {
+                let instant = Vault.get(0,38) != 0
+                if instant != reduced {
+                    reduced = instant
+                    scene.prefer(if reduced { .Instant } else { .Full })
+                }
                 refresh(mut s)
                 scene.invalidate()
                 // Switching surfaces clears the old scene and requests another tick.
                 if s.items.is_empty() { continue }
             }
             delayed_tip(mut s,mut scene)
-            let kind = scene.step_host_with(s,mut win,draw)
-            if restore(mut s,mut scene,changed) {
-                scene.invalidate()
-                kind = scene.step_host_with(s,mut win,draw)
-            }
-            if !(kind is .Idle) { let _ = win.present(mut scene,kind,scene.wants_frame()) }
+            let kind = frame(mut s, mut scene, mut win, changed)
+            let _ = pump.present(mut win, mut scene, kind)
             observe(mut s,mut scene,!(kind is .Idle))
-            events[0] = blank
-            let keep = {
-                let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,1)
-                win.poll_inputs_with(32,mut into,mut scene,mut s,ui.OutlineText {},draw,
-                    |mut state, move msg, move cmds| on(mut state,move msg,move cmds))
-            }
-            if !keep { break }
+            let pressed = scene.pressed()
+            if !pump.poll(mut win, mut scene, mut s, draw,
+                |mut state, move msg, move cmds| on(mut state, move msg, move cmds), 32) { break }
+            popup_pointer(s,scene,pressed)
             sync_caret(mut s,mut scene)
-            let ev = events[0]
-            composing = composition(composing, ev)
-            if !composing && ev.kind == ui.engine.EV_KEY && ev.a > 0 {
-                signal(13, ev.a.to_u64(), ev.mods.to_u64())
+            match pump.event {
+                .Shortcut { code, mods } => signal(13, code.to_u64(), mods.to_u64())
+                .Scroll { dx: _, dy } => signal(8, 0, offset(dy))
+                .None => {}
             }
-            if ev.kind == ui.engine.EV_SCROLL { signal(8,0,offset(ev.b.to_f32() / 16.0)) }
         }
         clear_descriptors(mut s.items)
         clear_editors(mut s.editors)

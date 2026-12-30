@@ -2,7 +2,11 @@ use super::*;
 use crate::blood::FileDialog;
 use settings::{Pane, group, small};
 pub(super) fn l(zh: &'static str, en: &'static str) -> &'static str {
-    if lang::english() { en } else { zh }
+    if lang::current() == lang::Language::English {
+        en
+    } else {
+        lang::tr(zh)
+    }
 }
 fn input(ui: &mut Ui<'_>, title: &str, value: &mut String) {
     ui.text(title).text_sm().muted();
@@ -880,7 +884,10 @@ impl Bloodwarden {
         });
         let selection = env::selection(rows);
         if let Some(n) = selection {
-            small(ui, &lang::localized!("已選 {} 項", "{} selected", n));
+            small(
+                ui,
+                &lang::localized!("已選 {} 項", "{} selected", "已选 {} 项", n),
+            );
         } else {
             small(
                 ui,

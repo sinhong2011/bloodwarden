@@ -133,6 +133,41 @@ fn tab_completes_and_keeps_typing() {
     assert!(h.app.browser.selected.is_some());
 }
 #[test]
+fn clear_empty_search_and_open_actions_from_keycap() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = panel(dir.path());
+    h.type_text("type:login missing-entry");
+    h.frame();
+    let p = h.app.palette.as_ref().unwrap();
+    assert!(h.app.options(&p.query, p).is_empty());
+    h.assert_scene("palette-no-results");
+    h.click(
+        crate::blood::test::Role::Button,
+        &crate::lang::localized!("清除", "Clear", "清除"),
+    );
+    h.frame();
+    assert!(h.app.palette.as_ref().unwrap().query.is_empty());
+
+    h.type_text("type:login");
+    h.key(Key::Down);
+    h.frame();
+    let p = h.app.palette.as_ref().unwrap();
+    assert_eq!(p.selected, 1);
+    let Target::Item(idx, id) = h.app.options(&p.query, p)[p.selected].target else {
+        panic!("expected second login")
+    };
+    h.click_row("Tab", false);
+    h.frame();
+    assert_eq!(h.app.palette.as_ref().unwrap().actions, Some((idx, id, 1)));
+    h.key(Key::Escape);
+    h.frame();
+    let p = h.app.palette.as_ref().unwrap();
+    assert!(p.actions.is_none());
+    assert_eq!(p.query, "type:login");
+    assert_eq!(p.selected, 1);
+}
+
+#[test]
 fn generate_and_create_without_clipboard() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = panel(dir.path());
@@ -154,10 +189,14 @@ fn generate_and_create_without_clipboard() {
     assert_eq!(first.len(), 24);
     h.frame();
     assert!(value(&h) == first);
+    h.click_row("Ctrl+R", false);
+    h.frame();
+    let rerolled = value(&h);
+    assert!(rerolled != first);
     h.shortcut(Shortcut::command('r'));
     h.frame();
     let next = value(&h);
-    assert!(next != first);
+    assert!(next != rerolled);
     assert!(!h.app.connection.as_ref().unwrap().session.offline());
     let p = h.app.palette.as_ref().unwrap();
     assert!(matches!(

@@ -57,6 +57,7 @@ impl Clip {
             ui.toast(crate::lang::localized!(
                 "已複製，{} 秒後清除",
                 "Copied. Clears in {} seconds.",
+                "已复制，{} 秒后清除",
                 self.seconds
             ))
             .success();

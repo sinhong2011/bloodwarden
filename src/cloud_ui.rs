@@ -120,7 +120,7 @@ impl Panel {
                 f.task = None;
             }
             if !f.error.is_empty() {
-                ui.text(&f.error).text_color(danger).w_fill();
+                ui.text(tr(&f.error)).text_color(danger).w_fill();
             }
             ui.scroll().fill().pb(48).gap(12).children(|ui| match screen {
                 Screen::Import | Screen::Export(_) => {
@@ -130,7 +130,7 @@ impl Panel {
                         return;
                     }
                     if let Some(preview) = &f.preview {
-                        ui.text(localized!("新增 {} 筆，略過 {} 筆。只會新增，不會覆寫。", "{} new, {} skipped. Existing items will not be replaced.", preview.items.len(), preview.skipped));
+                        ui.text(localized!("新增 {} 筆，略過 {} 筆。只會新增，不會覆寫。", "{} new, {} skipped. Existing items will not be replaced.", "添加 {} 笔，略过 {} 笔。只会添加，不会覆写。", preview.items.len(), preview.skipped));
                         if ui.button(tr("確認匯入")).primary().disabled(preview.items.is_empty()).clicked() {
                             op = f.preview.take().map(Operation::Import);
                             return;
@@ -156,7 +156,7 @@ impl Panel {
                     if csv {
                         ui.text(localized!(
                             "CSV 只支援個人登入與安全筆記，不含附件、通行金鑰或密碼歷程。自訂欄位類型與網站匹配規則不會保留。",
-                            "CSV covers personal logins and notes only. It omits files, passkeys, password history, field types and URI match rules."
+                            "CSV covers personal logins and notes only. It omits files, passkeys, password history, field types and URI match rules.", "CSV 只支援个人登录与安全笔记，不含附件、通行密钥或密码历程。自订字段类型与网站匹配规则不会保留。"
                         ))
                         .w_fill()
                         .muted();
@@ -167,12 +167,12 @@ impl Panel {
                         ui.text(if export {
                             localized!(
                                 "密碼保護的個人項目，不含附件、組織項目、垃圾桶或未解密的項目。請使用至少 12 個字元。",
-                                "Password-protected personal items. Excludes attachments, shared, deleted and unreadable items. Use at least 12 characters."
+                                "Password-protected personal items. Excludes attachments, shared, deleted and unreadable items. Use at least 12 characters.", "密码保护的个人项目，不含附件、组织项目、回收站或未解密的项目。请使用至少 12 个字元。"
                             )
                         } else {
                             localized!(
                                 "選取 Bitwarden 明文或密碼保護的 JSON。略過相同 ID、組織項目、垃圾桶和需再次驗證的項目。",
-                                "Choose plain or password-protected Bitwarden JSON. Existing IDs, shared, deleted and reprompt items are skipped."
+                                "Choose plain or password-protected Bitwarden JSON. Existing IDs, shared, deleted and reprompt items are skipped.", "选取 Bitwarden 明文或密码保护的 JSON。略过相同 ID、组织项目、回收站和需再次验证的项目。"
                             )
                         })
                         .w_fill()
@@ -205,7 +205,7 @@ impl Panel {
                             .clicked()
                         {
                             if export && !csv && (f.password != f.confirm || f.password.chars().count() < 12) {
-                                f.error = localized!("請確認兩次密碼相同且至少 12 個字元", "Use matching passwords of at least 12 characters");
+                                f.error = localized!("請確認兩次密碼相同且至少 12 個字元", "Use matching passwords of at least 12 characters", "请确认两次密码相同且至少 12 个字元");
                                 return;
                             }
                             let path = path.clone();
@@ -239,7 +239,7 @@ impl Panel {
                         ui.heading(&group.name);
                         ui.text(localized!(
                             "邀請一般成員。只授予勾選集合的唯讀權限，成員能查看其中的密碼。",
-                            "Invite a regular member. Selected collections grant read-only access, including viewing passwords."
+                            "Invite a regular member. Selected collections grant read-only access, including viewing passwords.", "邀请一般成员。只授予勾选集合的唯读权限，成员能查看其中的密码。"
                         ))
                         .w_fill()
                         .muted();
@@ -255,7 +255,7 @@ impl Panel {
                             }
                         }
                         if f.confirm_id.is_some() {
-                            ui.text(localized!("傳送至 {} · {} 個集合", "Send to {} · {} collections", f.title.trim(), f.ids.len())).w_fill();
+                            ui.text(localized!("傳送至 {} · {} 個集合", "Send to {} · {} collections", "传送至 {} · {} 个集合", f.title.trim(), f.ids.len())).w_fill();
                             if ui.button(tr("確認傳送邀請")).primary().clicked() {
                                 op = Some(Operation::Invite {
                                     org: *org,
@@ -296,11 +296,11 @@ impl Panel {
                         if let Some(p) = &f.path {
                             ui.text(p.to_string_lossy()).w_fill().truncate();
                         }
-                        ui.text(localized!("上限 64 MiB。持有連結與所需密碼的人可以下載檔案。", "Up to 64 MiB. Anyone with the link and any required password can download the file."))
+                        ui.text(localized!("上限 64 MiB。持有連結與所需密碼的人可以下載檔案。", "Up to 64 MiB. Anyone with the link and any required password can download the file.", "上限 64 MiB。持有链接与所需密码的人可以下载文件。"))
                             .w_fill()
                             .muted();
                     } else {
-                        ui.text(localized!("請檢查以下文字。持有連結及所需密碼的人可讀取全部內容。", "Review the text below. Anyone with the link and any required password can read it."))
+                        ui.text(localized!("請檢查以下文字。持有連結及所需密碼的人可讀取全部內容。", "Review the text below. Anyone with the link and any required password can read it.", "请检查以下文字。持有链接及所需密码的人可读取全部内容。"))
                             .w_fill();
                     }
                     ui.text_input(&mut f.title).placeholder(tr("名稱")).w_fill();
@@ -348,7 +348,7 @@ impl Panel {
                             ui.icon(if l.file { I::Paperclip } else { I::Link }).square(16);
                             ui.column().w_fill().gap(4).children(|ui| {
                                 ui.text(&l.name).font_semibold().w_fill().truncate();
-                                ui.text(localized!("已讀取 {} 次 · {}", "{} accesses · {}", l.count, l.expires)).text_sm().muted();
+                                ui.text(localized!("已讀取 {} 次 · {}", "{} accesses · {}", "已读取 {} 次 · {}", l.count, l.expires)).text_sm().muted();
                             });
                             if ui.button(tr("複製連結")).ghost().disabled(l.disabled).clicked() {
                                 clip.copy(ui, &l.url(server));
@@ -396,7 +396,7 @@ impl Panel {
                             }
                         });
                         if f.confirm_id == Some(org.id) {
-                            ui.text(localized!("離開後將失去「{}」所有資料的存取權，需重新受邀才能加入。", "Leaving {} removes access to its data until you are invited again.", org.name))
+                            ui.text(localized!("離開後將失去「{}」所有資料的存取權，需重新受邀才能加入。", "Leaving {} removes access to its data until you are invited again.", "离开后将失去「{}」所有资料的访问权，需重新受邀才能加入。", org.name))
                                 .w_fill()
                                 .text_color(danger);
                             ui.row().gap(8).children(|ui| {
@@ -414,7 +414,7 @@ impl Panel {
                                     f.report = None;
                                     f.lines = result.unwrap_or_else(|e| vec![e.to_string()]);
                                     if f.lines.is_empty() {
-                                        f.lines.push(localized!("沒有紀錄", "No results"));
+                                        f.lines.push(localized!("沒有紀錄", "No results", "没有纪录"));
                                     }
                                 } else {
                                     ui.spinner();
@@ -443,7 +443,7 @@ impl Panel {
                     };
                     ui.text(&i.name).font_semibold();
                     if i.personal() {
-                        ui.text(localized!("轉移後由組織擁有，集合成員可存取此項目。", "The organization will own this item. Collection members can access it.")).w_fill();
+                        ui.text(localized!("轉移後由組織擁有，集合成員可存取此項目。", "The organization will own this item. Collection members can access it.", "转移后由组织拥有，集合成员可访问此项目。")).w_fill();
                     }
                     if v.cloud.orgs.is_empty() {
                         ui.text(tr("沒有可用的組織"));

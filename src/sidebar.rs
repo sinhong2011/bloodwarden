@@ -137,9 +137,8 @@ impl Browser {
             };
             let link = ui
                 .sidebar_item(&mut self.page, page.clone(), title)
-                .icon(icon)
-                .badge(n)
-                .response();
+                .icon(icon);
+            let link = if n == 0 { link } else { link.badge(n) }.response();
             if let Some(cmd) = context(ui, &link, page, v, offline, false) {
                 action = Some(cmd);
             }

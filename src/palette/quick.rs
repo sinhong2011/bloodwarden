@@ -1,11 +1,11 @@
 use super::*;
 use crate::item_menu::Command as Cmd;
 pub(super) fn actions_button(ui: &mut Ui<'_>) -> bool {
-    ui.button(crate::lang::localized!("操作  →", "Actions  →"))
-        .small()
-        .ghost()
-        .tooltip("Tab")
-        .clicked()
+    shortcut_action(
+        ui,
+        &crate::lang::localized!("操作", "Actions", "操作"),
+        "Tab",
+    )
 }
 impl Bloodwarden {
     pub(super) fn quick_actions(&self, p: &Palette, index: usize, i: &Item) -> Vec<Row> {
@@ -49,7 +49,7 @@ impl Bloodwarden {
         let copy = |f| Target::Copy(index, id, f);
         let run = |c| Target::Run(index, id, c);
         push(
-            crate::lang::localized!("在保險庫中開啟", "Open in vault"),
+            crate::lang::localized!("在保險庫中開啟", "Open in vault", "在密码库中打开"),
             I::Layers,
             Target::Item(index, id),
         );
@@ -92,7 +92,11 @@ impl Bloodwarden {
         push(tr("複製名稱").into(), I::Copy, copy("name"));
         if !i.get("password").is_empty() {
             push(
-                crate::lang::localized!("放大顯示密碼", "Show password in large type"),
+                crate::lang::localized!(
+                    "放大顯示密碼",
+                    "Show password in large type",
+                    "放大显示密码"
+                ),
                 I::Eye,
                 Target::Large,
             );
@@ -159,10 +163,10 @@ impl Bloodwarden {
         let mut back = ui.take_key(Key::Escape) || ui.take_key(Key::Left);
         let mut chosen = None;
         let t = ui.theme();
-        if ui.take_key(Key::Down) || ui.input().scroll < 0. {
+        if !p.large && (ui.take_key(Key::Down) || ui.input().scroll < 0.) {
             p.selected += 1;
         }
-        if ui.take_key(Key::Up) || ui.input().scroll > 0. {
+        if !p.large && (ui.take_key(Key::Up) || ui.input().scroll > 0.) {
             p.selected = p.selected.saturating_sub(1);
         }
         p.selected = p.selected.min(rows.len().saturating_sub(1));
@@ -180,6 +184,7 @@ impl Bloodwarden {
             },
         );
         ui.column()
+            .pane(("actions", p.large))
             .fill()
             .gap(2)
             .p(10)
@@ -200,7 +205,9 @@ impl Bloodwarden {
                             .ghost()
                             .clicked();
                         ui.text(&i.name).font_semibold().w_fill().truncate();
-                        if !p.large {
+                        if p.large {
+                            keycap(ui, "Esc");
+                        } else {
                             ui.text(format!("{} / {}", p.selected + 1, rows.len()))
                                 .muted()
                                 .text_sm();
@@ -224,42 +231,24 @@ impl Bloodwarden {
                     .skip(p.selected.saturating_sub(7))
                     .take(8)
                 {
-                    let (_, hit) = ui
-                        .row()
-                        .h(34)
-                        .w_fill()
-                        .gap(10)
-                        .px(10)
-                        .items_center()
-                        .rounded(7)
-                        .bg(if n == p.selected {
-                            t.selection
-                        } else {
-                            t.surface
-                        })
-                        .hover(|s| s.bg(t.selection))
-                        .children_with_response(|ui| {
-                            ui.icon(row.icon).square(16).text_color(
-                                if matches!(row.target, Target::Run(_, _, Cmd::Move(Action::Trash)))
-                                {
-                                    t.danger
-                                } else {
-                                    t.muted_foreground
-                                },
-                            );
-                            ui.text(&row.title).w_fill().truncate();
-                        });
-                    if hit.clicked() {
+                    if result_row(ui, row, n == p.selected, None) {
                         chosen = Some(row.target.clone());
                     }
                 }
                 ui.separator();
-                ui.text(crate::lang::localized!(
-                    "  ↑↓ 選擇     Enter 執行     ← 返回",
-                    "  ↑↓ Select     Enter Run     ← Back"
-                ))
-                .text_sm()
-                .muted();
+                ui.row()
+                    .items_center()
+                    .w_fill()
+                    .h(26)
+                    .gap(6)
+                    .px(7)
+                    .children(|ui| {
+                        navigation_hint(ui);
+                        ui.separator();
+                        hint(ui, "Enter", &crate::lang::localized!("執行", "Run", "执行"));
+                        ui.spacer();
+                        hint(ui, "←", tr("返回"));
+                    });
             });
         if back {
             if !p.large {

@@ -33,6 +33,8 @@ jobs:
             windows-msvc-1.93-v1-${{ hashFiles('Cargo.lock') }}-
             windows-msvc-1.93-v1-
       - run: node --test tests/worker.test.cjs
+      - name: Check bilingual guides and offline links
+        run: node --test docsite/test.mjs
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked -- --test-threads=1

@@ -399,3 +399,34 @@ fn each_online_item_editor_handles_a_cancel_without_submitting() {
         assert!(h.app.browser.draft.is_none() && h.app.pending.is_none());
     }
 }
+
+#[test]
+fn search_filters_keep_scoped_terms_and_clear_revealed_values() {
+    let mut h = vault();
+    h.app.browser.search = r#"folder:"Engineering/Cloud" git"#.into();
+    h.frame();
+    h.app.browser.reveal = true;
+    h.click(Role::Button, "搜尋篩選條件");
+    h.click(Role::MenuItem, "有動態驗證碼");
+    h.frame();
+    assert_eq!(
+        h.app.browser.search,
+        r#"has:otp folder:"Engineering/Cloud" git"#
+    );
+    assert_eq!(selected(&h).name, "GitHub");
+    assert!(!h.app.browser.reveal);
+    h.click(Role::Button, "搜尋篩選條件");
+    h.click(Role::MenuItem, "我的最愛");
+    h.frame();
+    assert!(h.app.browser.search.starts_with("is:favorite has:otp "));
+    h.click(Role::Button, "搜尋篩選條件");
+    h.click(Role::MenuItem, "移除篩選條件");
+    h.frame();
+    assert_eq!(h.app.browser.search, r#"folder:"Engineering/Cloud" git"#);
+    h.app.browser.search = r#"HAS:2FA "my has:otp vault""#.into();
+    h.frame();
+    h.click(Role::Button, "搜尋篩選條件");
+    h.click(Role::MenuItem, "有動態驗證碼");
+    h.frame();
+    assert_eq!(h.app.browser.search, r#""my has:otp vault""#);
+}

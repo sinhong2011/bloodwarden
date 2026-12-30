@@ -153,17 +153,22 @@ impl Browser {
     fn ranked<'a>(&self, v: &'a Vault) -> Vec<(u32, &'a Item)> {
         self.rank_items(v, true)
     }
-    fn rank_items<'a>(&self, v: &'a Vault, hash_folder: bool) -> Vec<(u32, &'a Item)> {
-        let query = self.search.trim();
+    // Keep quoted folder names intact when applying or removing a quick filter.
+    fn search_parts(&self) -> impl Iterator<Item = &str> {
         let mut quoted = false;
-        let words = query
-            .split(|ch: char| {
+        self.search
+            .split(move |ch: char| {
                 if ch == '"' {
                     quoted = !quoted;
                 }
                 !quoted && ch.is_whitespace()
             })
             .filter(|s| !s.is_empty())
+    }
+    fn rank_items<'a>(&self, v: &'a Vault, hash_folder: bool) -> Vec<(u32, &'a Item)> {
+        let query = self.search.trim();
+        let words = self
+            .search_parts()
             .map(|w| w.replace('"', "").to_lowercase())
             .collect::<Vec<_>>();
         let mut list = Vec::new();
@@ -929,6 +934,13 @@ impl App for Bloodwarden {
         }
         self.watch_file(ui);
         ui.set_title(self.title());
+        self.main_frame(ui);
+    }
+}
+impl Bloodwarden {
+    // The command palette also draws this frame behind its own input scope.
+    // Only the foreground surface polls work and handles window shortcuts.
+    fn main_frame(&mut self, ui: &mut Ui<'_>) {
         let glass = self.locked && self.connection.is_none() && !self.tab_list;
         let background = self.backdrop.background(ui, glass);
         self.corners.sync(ui, frame::RADIUS);
@@ -1143,6 +1155,75 @@ mod tests {
         )
     }
 
+    #[test]
+    #[ignore = "changes process locale, run with --test-threads=1"]
+    fn i18n_sign_in_and_language_changes_preserve_user_input() {
+        let mut h = screen(true);
+        h.app.email = "帳戶 + Password".into();
+        h.app.password = "test-only".into();
+        for (lang, login, tray) in [
+            (lang::Language::Hant, "登入", "搜尋登入帳號"),
+            (lang::Language::Hans, "登录", "搜索登录账号"),
+            (lang::Language::English, "Sign in", "Search logins"),
+        ] {
+            lang::select(lang);
+            assert_eq!(lang::Language::canonical(lang.tag()), Some(lang));
+            assert_eq!(lang.next().next().next(), lang);
+            h.frame();
+            h.get(Role::Button, login);
+            assert_eq!(lang::tr("搜尋登入帳號"), tray);
+            assert_eq!(h.app.email, "帳戶 + Password");
+            assert_eq!(h.app.password, "test-only");
+            let user = "設定";
+            assert!(
+                lang::localized!("收合「{}」", "Collapse {}", "折叠「{}」", user).contains(user)
+            );
+        }
+        lang::select(lang::Language::Hant);
+    }
+    #[test]
+    #[ignore = "changes process locale, run with --test-threads=1"]
+    fn i18n_open_tray_panel_and_settings_follow_language() {
+        let mut h = Harness::with(Setup::new().size(680, 460), ui_fixture("zh-vault"));
+        h.app.settings_tab = crate::settings::Pane::General;
+        h.show(crate::settings::window());
+        h.frame();
+        for label in ["繁體中文", "简体中文", "English"] {
+            h.get(Role::Button, label);
+        }
+        h.show(crate::blood::Window::MAIN);
+        h.app.open_palette();
+        h.app.palette.as_mut().unwrap().anchor = Some((0, 0));
+        h.show(palette::window());
+        h.resize(400, 460);
+        for (lang, search, generator, exit) in [
+            (
+                lang::Language::Hant,
+                "搜尋登入帳號",
+                "密碼產生器",
+                "結束 Bloodwarden",
+            ),
+            (
+                lang::Language::Hans,
+                "搜索登录账号",
+                "密码生成器",
+                "退出 Bloodwarden",
+            ),
+            (
+                lang::Language::English,
+                "Search logins",
+                "Generator",
+                "Quit Bloodwarden",
+            ),
+        ] {
+            lang::select(lang);
+            h.frame();
+            h.get(Role::TextInput, search);
+            h.get(Role::Button, generator);
+            h.get(Role::Button, exit);
+        }
+        lang::select(lang::Language::Hant);
+    }
     #[test]
     #[ignore = "changes process locale, run with --test-threads=1"]
     fn english_ui() {

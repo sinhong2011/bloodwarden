@@ -130,6 +130,7 @@ struct Messages {
     drags: Vec<Rect>,
     controls: Vec<Rect>,
     dark: Option<bool>,
+    reduced_motion: Option<bool>,
 }
 
 thread_local! {
@@ -225,7 +226,10 @@ unsafe extern "system" fn window_proc(
                 MESSAGES.with_borrow_mut(|m| m.dropped = dropped);
                 return 0;
             }
-            WM_SETTINGCHANGE | WM_THEMECHANGED => MESSAGES.with_borrow_mut(|m| m.dark = None),
+            WM_SETTINGCHANGE | WM_THEMECHANGED => MESSAGES.with_borrow_mut(|m| {
+                m.dark = None;
+                m.reduced_motion = None;
+            }),
             WM_NCHITTEST => return hit_test(hwnd, lp),
             WM_GETMINMAXINFO if lp != 0 => {
                 let result = DefSubclassProc(hwnd, msg, wp, lp);
@@ -346,6 +350,19 @@ impl Shell {
     }
     pub fn take_drop(&self) -> Option<FileDrop> {
         MESSAGES.with_borrow_mut(|m| m.dropped.take())
+    }
+    pub fn reduced_motion(&self) -> bool {
+        if let Some(value) = MESSAGES.with_borrow(|m| m.reduced_motion) {
+            return value;
+        }
+        let mut enabled = 1i32;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one Win32 BOOL.
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+        };
+        let reduced = ok != 0 && enabled == 0;
+        MESSAGES.with_borrow_mut(|m| m.reduced_motion = Some(reduced));
+        reduced
     }
     pub fn dark(&self) -> bool {
         if let Some(value) = MESSAGES.with_borrow(|m| m.dark) {

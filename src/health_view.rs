@@ -83,7 +83,11 @@ fn item_context(item: &Item, filter: Filter, date: chrono::NaiveDate) -> String 
     match filter {
         Filter::Breached => {
             let n = item.groups.breaches.unwrap_or(0);
-            localized!("在洩漏紀錄中出現 {n} 次", "Seen {n} times in breaches")
+            localized!(
+                "在洩漏紀錄中出現 {n} 次",
+                "Seen {n} times in breaches",
+                "在泄漏纪录中出现 {n} 次"
+            )
         }
         Filter::Http => {
             let uri = item.get("uri");
@@ -100,9 +104,17 @@ fn item_context(item: &Item, filter: Filter, date: chrono::NaiveDate) -> String 
         Filter::Expiring => {
             if let Some(expiry) = item.card_expiry() {
                 if expiry < date {
-                    localized!("付款卡已於 {expiry} 到期", "Card expired on {expiry}")
+                    localized!(
+                        "付款卡已於 {expiry} 到期",
+                        "Card expired on {expiry}",
+                        "支付卡已于 {expiry} 到期"
+                    )
                 } else {
-                    localized!("付款卡將於 {expiry} 到期", "Card expires on {expiry}")
+                    localized!(
+                        "付款卡將於 {expiry} 到期",
+                        "Card expires on {expiry}",
+                        "支付卡将于 {expiry} 到期"
+                    )
                 }
             } else {
                 item.subtitle().to_owned()
@@ -112,7 +124,7 @@ fn item_context(item: &Item, filter: Filter, date: chrono::NaiveDate) -> String 
             let host = host_of(item);
             let since = item
                 .password_since
-                .map(|d| localized!("自 {d} 起未更換", "since {d}"))
+                .map(|d| localized!("自 {d} 起未更換", "since {d}", "自 {d} 起未更换"))
                 .unwrap_or_default();
             join_parts(&[host, &since])
         }
@@ -127,7 +139,7 @@ fn item_context(item: &Item, filter: Filter, date: chrono::NaiveDate) -> String 
                         .with_timezone(&chrono::Local)
                         .format("%Y-%m-%d %H:%M")
                         .to_string();
-                    localized!("修改於 {s}", "edited {s}")
+                    localized!("修改於 {s}", "edited {s}", "修改于 {s}")
                 })
                 .unwrap_or_default();
             join_parts(&[user, host, &modified])
@@ -208,7 +220,7 @@ impl Browser {
                                     });
                                     ui.text(localized!(
                                         "{problem_count} / {} 筆登入資料需要注意。",
-                                        "{problem_count} of {} logins need attention.",
+                                        "{problem_count} of {} logins need attention.", "{problem_count} / {} 笔登录信息需要注意。",
                                         logins.len()
                                     ))
                                     .muted();
@@ -222,7 +234,7 @@ impl Browser {
                                             if let Some((n, total)) = self.scan.progress() {
                                                 ui.text(localized!(
                                                     "檢查中  {n} / {total}",
-                                                    "Checking  {n} / {total}"
+                                                    "Checking  {n} / {total}", "检查中  {n} / {total}"
                                                 ))
                                                 .text_sm()
                                                 .muted();
@@ -256,7 +268,7 @@ impl Browser {
                                                 } else {
                                                     localized!(
                                                         "已檢查 {done} / {total}",
-                                                        "Checked {done} / {total}"
+                                                        "Checked {done} / {total}", "已检查 {done} / {total}"
                                                     )
                                                 })
                                                 .text_sm()
@@ -522,6 +534,7 @@ impl Browser {
                             ui.text(localized!(
                                 "{} 筆登入資料共用相同密碼",
                                 "{} logins share a password",
+                                "{} 笔登录信息共用相同密码",
                                 members.len()
                             ))
                             .text_sm()
@@ -543,6 +556,7 @@ impl Browser {
                             .button(localized!(
                                 "顯示全部 {} 組",
                                 "Show all {} groups",
+                                "显示全部 {} 组",
                                 groups.len()
                             ))
                             .small()
@@ -622,6 +636,7 @@ impl Browser {
                             ui.text(localized!(
                                 "{} 筆相同網站與帳號的登入項目",
                                 "{} duplicate logins for this site",
+                                "{} 笔相同网站与账号的登录项目",
                                 members.len()
                             ))
                             .text_sm()

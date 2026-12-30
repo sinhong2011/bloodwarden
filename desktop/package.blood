@@ -3,9 +3,10 @@ Package {
     version: "0.10.1"
     windows: Windows { icon: "bloodwarden.ico", product: "Bloodwarden", description: "Bloodwarden" }
     entry: "bloodwarden.main"
-    toolchain: "0.0.26"
     caps: []
     deps: [
+        Dep { name: "dracula", allow_ffi: true }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "image", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]

@@ -84,7 +84,14 @@ pub fn parse_csv(bytes: &[u8], v: &Vault) -> Result<Import> {
     let mut seen = std::collections::HashSet::new();
     for (idx, row) in rdr.records().enumerate() {
         ensure!(idx < 10000, "每次最多匯入 10000 筆");
-        let row = row.with_context(|| format!("CSV 第 {} 筆格式錯誤", idx + 1))?;
+        let row = row.with_context(|| {
+            crate::lang::localized!(
+                "CSV 第 {} 筆格式錯誤",
+                "Invalid CSV record {}",
+                "CSV 第 {} 条格式错误",
+                idx + 1
+            )
+        })?;
         let get = |k: &str| col(k).and_then(|j| row.get(j)).unwrap_or("");
         let kind = match get("type").trim() {
             "login" => 1,

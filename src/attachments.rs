@@ -216,7 +216,11 @@ pub fn modify(db: &mut Database, id: Uuid, action: Operation) -> Result<()> {
                     .context("附件檔名無效")?;
                 ensure!(
                     e.as_mut().as_ref().attachment_by_name(name).is_none(),
-                    "附件「{name}」已存在，請先重新命名"
+                    crate::lang::localized!(
+                        "附件「{name}」已存在，請先重新命名",
+                        "An attachment named “{name}” already exists. Rename it first.",
+                        "附件“{name}”已存在，请先重命名"
+                    )
                 );
                 let mut data = Zeroizing::new(Vec::new());
                 let file = File::open(&path).context("無法開啟附件")?;

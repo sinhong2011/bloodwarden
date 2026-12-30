@@ -272,6 +272,7 @@ impl Bloodwarden {
                             ui.text(crate::lang::localized!(
                                 "剪貼簿 {} 秒",
                                 "Clipboard {}s",
+                                "剪贴板 {} 秒",
                                 self.clipboard.remaining()
                             ))
                             .text_sm()
@@ -378,6 +379,7 @@ impl Bloodwarden {
                 crate::lang::localized!(
                     "有 {} 筆項目需要額外驗證或無法解密，已略過。",
                     "Skipped {} items that need verification or could not be decrypted.",
+                    "有 {} 笔项目需要额外验证或无法解密，已略过。",
                     v.skipped
                 ),
             ));
@@ -568,6 +570,7 @@ impl Bloodwarden {
                     ui.text(crate::lang::localized!(
                         "Ctrl+1–9 切換保險庫     Ctrl+L 鎖定全部     閒置 {} 分鐘自動鎖定",
                         "Ctrl+1–9 Switch vaults     Ctrl+L Lock all     Auto-lock after {} min",
+                        "Ctrl+1–9 切换密码库     Ctrl+L 锁定全部     空闲 {} 分钟自动锁定",
                         self.desktop.time.minutes
                     ))
                     .text_sm()
@@ -616,7 +619,12 @@ impl Bloodwarden {
         };
         (
             host,
-            Some(crate::lang::localized!("{} 個項目", "{} items", count)),
+            Some(crate::lang::localized!(
+                "{} 個項目",
+                "{} items",
+                "{} 个项目",
+                count
+            )),
         )
     }
     pub(crate) fn account_card(&mut self, ui: &mut Ui<'_>) {
@@ -630,11 +638,15 @@ impl Bloodwarden {
         };
         let card = if label.locked && !self.tab_list {
             ui.with_theme(t.with_radius(18), |ui| {
-                ui.button(crate::lang::localized!("切換帳戶", "Switch account"))
-                    .icon(I::Layers)
-                    .icon_end(I::ChevronUpDown)
-                    .disabled(!enabled)
-                    .response()
+                ui.button(crate::lang::localized!(
+                    "切換帳戶",
+                    "Switch account",
+                    "切换账户"
+                ))
+                .icon(I::Layers)
+                .icon_end(I::ChevronUpDown)
+                .disabled(!enabled)
+                .response()
             })
         } else {
             ui.row()
@@ -711,6 +723,7 @@ impl Bloodwarden {
                                             crate::lang::localized!(
                                                 "同步檢查 · {} 秒前",
                                                 "Checked {}s ago",
+                                                "同步检查 · {} 秒前",
                                                 c.sync.last.elapsed().as_secs()
                                             )
                                         };
@@ -982,7 +995,7 @@ impl Bloodwarden {
         let dialog = ("logout", self.epoch);
         ui.dialog(dialog).title(tr("登出")).children(|ui|{
             ui.text(&label.title).font_semibold();
-            ui.text(crate::lang::localized!("將關閉這個帳號並清除本次 Windows Hello 解鎖狀態。已儲存的加密離線副本會保留。","Close this account and clear its Windows Hello session. Saved encrypted offline copies will remain.")).w_fill();
+            ui.text(crate::lang::localized!("將關閉這個帳號並清除本次 Windows Hello 解鎖狀態。已儲存的加密離線副本會保留。","Close this account and clear its Windows Hello session. Saved encrypted offline copies will remain.", "将关闭这个账号并清除本次 Windows Hello 解锁状态。已保存的加密离线副本会保留。")).w_fill();
             ui.row().w_fill().items_center().children(|ui|{
                 ui.spacer();
                 if ui.button(tr("取消")).ghost().clicked(){ui.close_dialog();}
@@ -1010,13 +1023,15 @@ impl Bloodwarden {
             if store.export_copy(path).is_ok() {
                 ui.toast(crate::lang::localized!(
                     "已匯出加密副本",
-                    "Encrypted copy saved"
+                    "Encrypted copy saved",
+                    "已导出加密副本"
                 ))
                 .success();
             } else {
                 ui.toast(crate::lang::localized!(
                     "匯出失敗，請同步並選擇新檔名",
-                    "Sync and choose a new filename to export"
+                    "Sync and choose a new filename to export",
+                    "导出失败，请同步并选择新文件名"
                 ))
                 .danger();
             }
@@ -1073,6 +1088,7 @@ impl Bloodwarden {
                         ui.text(crate::lang::localized!(
                             "剪貼簿 {} 秒",
                             "Clipboard {}s",
+                            "剪贴板 {} 秒",
                             seconds
                         ))
                         .text_sm()

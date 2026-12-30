@@ -6,13 +6,17 @@ Bloodwarden 是 Windows x64 原生密碼管理器。[Blood 桌面介面](desktop
 
 [建置與驗證](#建置與驗證) · [歷次發行](https://github.com/sinhong2011/bloodwarden/releases) · [發行流程](docs/RELEASING.md) · [Triwarden 功能對照](docs/PARITY.md)
 
-截至 0.10.1 的發行包仍使用舊版 Cwarden 介面。要使用 Blood 介面，請依下方步驟建置並執行 `target/release/Bloodwarden.exe`。若使用 Bloodwarden 發行包，請用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt，再解壓縮整個 Windows 套件。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇 English 或繁體中文。部分底層錯誤訊息仍為原文。
+**[離線使用指南](docsite/README.md)**　解壓縮 Windows 套件後，開啟 `docsite/index.html`。從原始碼執行 `node docsite/build.mjs` 後，開啟 `dist/docsite/index.html`。
+
+截至 0.10.1 的發行包仍使用舊版 Cwarden 介面。要使用 Blood 介面，請依下方步驟建置並執行 `target/release/Bloodwarden.exe`。若使用 Bloodwarden 發行包，請用 `Get-FileHash` 比對發行頁的 SHA256SUMS.txt，再解壓縮整個 Windows 套件。切換語言請按 Ctrl+K，選擇「語言 / Language」，或在設定頁選擇繁體中文、简体中文或 English。左鍵系統匣面板與右鍵選單會使用同一個語言。部分底層錯誤訊息仍為原文。
 
 **從 Cwarden 升級**　先結束舊版程式。Bloodwarden 沿用 `%LOCALAPPDATA%\Cwarden` 內的檔案、`HKCU\Software\Cwarden` 設定和 KeePass 自訂欄位名稱。請在設定重新連接瀏覽器以登錄新執行檔，並在各個瀏覽器設定檔重新載入擴充套件。擴充套件 ID 與 `com.cwarden.bridge` 主機名稱維持不變。若有使用 SSH 代理，請把路徑改成 `\\.\pipe\Bloodwarden.SSH`。
 
 ![繁體中文介面，以範例資料展示 KeePass 保險庫](docs/screenshots/zh-vault.png)
 
-保險庫、設定、命令面板和核准畫面共用同一個視窗。關閉面板會回到先前的畫面。若主視窗原本已隱藏，關閉命令面板後會回到系統匣。
+按 **Ctrl+K** 或點選「搜尋項目或執行命令」，命令面板會顯示在保險庫上方，主視窗的大小和位置保持不變。按 **Esc** 或點選面板外的區域即可關閉面板。若主視窗已隱藏到系統匣，命令面板會單獨開啟，關閉後主視窗仍維持隱藏。
+
+點選保險庫搜尋欄旁的 **搜尋篩選條件**，可組合我的最愛、動態驗證碼、附件、通行金鑰與重複使用的密碼。選擇 **移除篩選條件** 會保留搜尋文字與資料夾範圍。
 
 ## 命令面板、系統匣與 CLI
 

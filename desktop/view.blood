@@ -20,7 +20,7 @@ fn color(value: u64) -> Option<ui.Color> {
     if (value & 255) == 0 { .None } else { .Some(rgba(value)) }
 }
 
-fn style(n: Widget, dark: bool) -> ui.Style {
+priv fn style(n: Widget, dark: bool, focusing: bool = false) -> ui.Style {
     let face = if n.kind == ICON { ui.FACE_USER } else if n.has(MONO) { ui.FACE_MONO }
         else if n.has(BOLD) { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
     let align: ui.TextAlign = if n.has(RIGHT) { .Right }
@@ -33,18 +33,22 @@ fn style(n: Widget, dark: bool) -> ui.Style {
     let down = if bg is .Some(b) { b.mix_srgb(ink,0.18) } else { ink.with_alpha(0.16) }
     let size = if n.size > 0.0 { n.size } else { 14.0 }
     let font = ui.Font.aligned(if n.kind == ICON { std.f32.min(n.w.to_f32() - 0.5,size) } else { size }, face, align)
-    ui.Style {
+    let base = ui.Style {
         font, color:.Some(ink), text_align:.Some(align)
         text_trim:if n.has(CLIP) && !n.has(WRAP) { .Cap } else { .None }
-        bg: if n.kind == BUTTON && bg is .None { .Some(ui.Color.clear()) } else { bg }
+        bg: if active && bg is .None { .Some(ui.Color.clear()) } else { bg }
         hover_bg:if active { .Some(hover) } else { .None }
         pressed_bg:if active { .Some(down) } else { .None }
         radius:n.radius, border_w:n.border_w, border:color(n.border)
         opacity:if n.has(DISABLED) { 0.48 } else { 1.0 }
         pad:n.pad
         clip_children: n.has(CLIP) || n.kind == SCROLL
-        transition: if active { .Inherit } else { .Snap }
+        transition: .Snap
     }
+    if n.has(PANE_ENTER) || (n.index == 0 && n.kind == COLUMN) { return dracula.transition(base, .Pane, focusing) }
+    if n.has(TREE_MOTION) { return dracula.transition(base, .Navigation) }
+    if active || n.input_id != 0 { return dracula.transition(base, .Control) }
+    base
 }
 
 fn layout(n: Widget, st: ui.StyleId) -> ui.Box {
@@ -56,56 +60,13 @@ fn layout(n: Widget, st: ui.StyleId) -> ui.Box {
     }
 }
 
-fn timer(mut v: ui.View<Msg>, n: Widget) {
-    let w = n.w.to_f32()
-    let h = n.h.to_f32()
-    let r = std.f32.max(1.0, std.f32.min(w,h) * 0.5 - 3.0)
-    let mid = ui.canvas.Pt { x:w*0.5, y:h*0.5 }
-    let fg = rgba(n.fg)
-    let bg = rgba(n.bg)
-    let fraction = std.f32.clamp(n.value.to_f32() / 1000.0, 0.0, 1.0)
-    v.canvas_static(n.key, ui.Size { w, h }) { mut c =>
-        let start = -1.5707963f32
-        let sweep = 6.2831853f32
-        c.arc(mid, r, start, start + sweep, ui.canvas.StrokeStyle { ink:bg, width:3.0 })
-        if fraction > 0.0 {
-            c.arc(mid, r, start, start + sweep * fraction, ui.canvas.StrokeStyle { ink:fg, width:3.0, caps:ui.CAP_ROUND })
-        }
-    }
-    v.describe_range(n.value.to_f32(), 0.0, 1000.0)
-}
-
 fn button(mut v: ui.View<Msg>, n: Widget, st: ui.StyleId, dark: bool) {
     let action: Msg = if n.has(DISABLED) { .Ignore } else { .Click(n.id) }
     if (n.check == 1 || n.check == 2) && n.text.is_empty() {
-        // A switch beside a separate title must not take half of the row.
-        // The track remains a single labeled keyboard and screen-reader target.
-        let checked = n.check == 2
-        let owner = n.path.child("action")
-        let track = v.style(ui.Style {
-            bg:.Some(if checked { ui.Color.from_rgb(if dark { 0xf48098 } else { 0xad2145 },1.0) } else { rgba(n.fg).with_alpha(0.24) })
-            corners:.Capsule, focus_for:owner
-        })
-        let knob = v.style(ui.Style {
-            bg:.Some(ui.Color.from_rgb(0xffffff,1.0)), corners:.Circle
-            shadow_blur:2.0, shadow_alpha:0.20, shadow_dy:1.0
-        })
-        let hit = v.style(ui.Style { bg:.Some(ui.Color.clear()), pad:ui.Insets.zero() })
-        v.stack(n.key, ui.Box { w:.Fixed(38.0), h:.Fixed(26.0) }) { mut v =>
-            v.button_box("action", "", .Fill,.Fill,hit,move action)
-            v.describe_label(n.name())
-            v.describe_switch(checked)
-            if n.has(DISABLED) { v.describe(ui.DISABLED,"") }
-            v.row("rail",ui.Box { h:.Fill, align:.Center }) { mut v =>
-                v.decorative()
-                v.row("track",ui.Box {
-                    w:.Fixed(38.0),h:.Fixed(22.0),style:track,pad:ui.Insets.all(3.0)
-                    justify:if checked { .End } else { .Start }
-                }) { mut v =>
-                    v.rect("thumb",ui.Box { w:.Fixed(16.0),h:.Fixed(16.0),style:knob })
-                }
-            }
-        }
+        let accent = ui.Color.from_rgb(if dark { 0xf48098 } else { 0xad2145 }, 1.0)
+        dracula.toggle(mut v, n.key, n.name(), n.check == 2, move action,
+            dracula.ToggleSpec { on:accent, off:rgba(n.fg).with_alpha(0.24), disabled:n.has(DISABLED) })
+        return
     } else if n.check == 1 || n.check == 2 {
         ui.kit.switch_compact(mut v, n.key, n.text, n.check == 2, move action, if dark { .Dark } else { .Light })
     } else if n.check == 3 || n.check == 4 {
@@ -117,8 +78,7 @@ fn button(mut v: ui.View<Msg>, n: Widget, st: ui.StyleId, dark: bool) {
         v.row(n.key,ui.Box { align:.Center, ..box }) { mut v =>
             v.text("label",n.text,label)
         }
-        v.on_click(move action)
-        v.describe_label(n.name())
+        dracula.activate(mut v, n.name(), move action)
         v.describe_click_label(n.name())
     }
     if n.has(DISABLED) { v.describe(ui.DISABLED, "") }
@@ -135,7 +95,7 @@ fn content(mut v: ui.View<Msg>, s: State, first: u64, end: u64) {
 
 fn render(mut v: ui.View<Msg>, s: State, n: Widget) {
     let id = n.id
-    let appearance = style(n,s.dark)
+    let appearance = style(n,s.dark,!s.request.is_none())
     if n.input_id != 0 && s.focus == n.input_id && n.border_w > 0.0 {
         appearance.border_w = 1.5
         appearance.border = .Some(ui.Color.from_rgb(if s.dark {0xf48098} else {0xad2145},1.0))
@@ -166,7 +126,8 @@ fn render(mut v: ui.View<Msg>, s: State, n: Widget) {
         ui.kit.slider(mut v, n.key, n.name(), n.value.to_f32(), spec,
             if s.dark { .Dark } else { .Light }, |value| Msg.Slide(id,value))
     } else if n.kind == RING {
-        timer(mut v,n)
+        let size = ui.Size { w:n.w.to_f32(), h:n.h.to_f32() }
+        dracula.progress_ring(mut v, n.key, size, rgba(n.bg), rgba(n.fg), n.value.to_f32(), 1000.0)
     } else if n.kind == BRAND {
         let side = n.w.to_f32()
         v.image(n.key,ui.Size { w:side, h:side },s.logo)
@@ -180,7 +141,8 @@ fn render(mut v: ui.View<Msg>, s: State, n: Widget) {
     }
     if n.has(DISABLED) { return }
     if n.has(ACTION) && n.kind != BUTTON {
-        v.on_click(.Click(id))
+        if n.kind == ICON { dracula.activate(mut v, n.name(), .Click(id)) }
+        else { v.on_click(.Click(id)) }
         if !n.name().is_empty() { v.describe_click_label(n.name()) }
     }
     if n.has(CONTEXT) { v.on_right_click(.Menu(id)) }
@@ -188,37 +150,12 @@ fn render(mut v: ui.View<Msg>, s: State, n: Widget) {
 }
 
 fn overlay(mut v: ui.View<Msg>, s: State, n: Widget) {
-    let id = n.id
-    let x = std.f32.max(0.0,n.x)
-    let y = std.f32.max(0.0,n.y)
-    let shell = v.style(ui.Style {
-        overlay:true, blocks_input:n.backdrop > 0
-        bg: if n.backdrop == 2 { .Some(ui.Color.from_rgb(0x080c16,0.38)) } else { .None }
-    })
-    v.stack("layer${id}", ui.Box { h:.Fill, style:shell }) { mut v =>
-        if n.backdrop == 1 {
-            v.rect("outside", ui.Box { h:.Fill })
-            v.on_click(.Click(id))
-            v.decorative()
-        }
-        let panel = style(n,s.dark)
-        let floating = v.style(ui.Style {
-            overlay:true, blocks_input:n.backdrop > 0
-            shadow_blur: if n.backdrop > 0 { 16.0 } else { 0.0 }
-            shadow_dy: 4.0, shadow_alpha:0.19
-            ..panel
-        })
-        let box = layout(n,floating)
-        v.col("position", ui.Box {
-            h:.Fill, pad:ui.Insets { left:x,top:y }
-            align: if n.x < 0.0 { .Center } else { .Start }
-            justify: if n.y < 0.0 { .Center } else { .Start }
-        }) { mut v =>
-            let group = if n.scrollable { v.open_scroll(n.key,box) } else { v.open_col(n.key,box) }
-            if n.backdrop == 2 { v.describe_dialog() }
-            content(mut v,s,n.index + 1,n.end)
-            v.end(move group)
-        }
+    let backdrop: dracula.Backdrop<Msg> = if n.backdrop == 2 { .Dialog }
+        else if n.backdrop == 1 { .Dismiss(.Click(n.id)) } else { .Passive }
+    let spec = dracula.PanelSpec { x:n.x, y:n.y, scrollable:n.scrollable }
+    let st = v.style(style(n,s.dark))
+    dracula.floating_panel(mut v, "layer${n.id}", n.key, layout(n,st), spec, move backdrop) { mut v =>
+        content(mut v,s,n.index + 1,n.end)
     }
 }
 
@@ -234,15 +171,25 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             if active is .Some { v.describe(ui.DISABLED,"") }
             content(mut v,s,0,s.items.len())
         }
+        // The floating status bar is emitted after the vault tree. Keep it
+        // below any open menu, regardless of which trigger owns that menu.
         for index in s.layers {
-            overlay(mut v,s,s.items[index])
-            if active is .Some(front) && index < front { v.describe(ui.DISABLED,"") }
+            if s.items[index].backdrop == 0 {
+                overlay(mut v,s,s.items[index])
+                if active is .Some { v.describe(ui.DISABLED,"") }
+            }
+        }
+        for index in s.layers {
+            if s.items[index].backdrop != 0 {
+                overlay(mut v,s,s.items[index])
+                if active is .Some(front) && index < front { v.describe(ui.DISABLED,"") }
+            }
         }
         if s.tip_visible && s.hover != 0 {
             for n in s.items {
                 if n.id == s.hover && !n.tip.is_empty() {
                     let pad = ui.Insets { left:s.tip_x, top:s.tip_y }
-                    let style = v.style(ui.Style { overlay:true, blocks_input:false })
+                    let style = v.style(dracula.transition(ui.Style { overlay:true, blocks_input:false }, .Popup))
                     v.col("hint", ui.Box { h:.Fill, pad, style }) { mut v =>
                         ui.kit.tooltip(mut v, "tooltip", n.tip, if s.dark { .Dark } else { .Light })
                     }

@@ -469,8 +469,22 @@ impl crate::Bloodwarden {
         self.spawn(move || {
             op.validate(&origin)?;
             ensure!(Instant::now() < until, "請求已逾時");
-            let verb = if op.create { "建立" } else { "使用" };
-            hello::verify(window, &format!("為 {origin} {verb}通行金鑰（{}）", op.rp))?;
+            let prompt = if op.create {
+                crate::lang::localized!(
+                    "為 {origin} 建立通行金鑰（{}）",
+                    "Create a passkey for {origin} ({})",
+                    "为 {origin} 创建通行密钥（{}）",
+                    op.rp
+                )
+            } else {
+                crate::lang::localized!(
+                    "為 {origin} 使用通行金鑰（{}）",
+                    "Use a passkey for {origin} ({})",
+                    "为 {origin} 使用通行密钥（{}）",
+                    op.rp
+                )
+            };
+            hello::verify(window, &prompt)?;
             ensure!(
                 Instant::now() < until && lease.upgrade().is_some(),
                 "驗證已取消"

@@ -73,7 +73,7 @@ impl Bloodwarden {
                             .w_fill()
                             .truncate()
                             .tooltip(&site.origin);
-                        ui.text(localized!("點選填入", "Click to fill"))
+                        ui.text(localized!("點選填入", "Click to fill", "点选填入"))
                             .text_sm()
                             .muted();
                     });
@@ -139,19 +139,24 @@ impl Bloodwarden {
                             .h(28)
                             .children(|ui| {
                                 ui.icon(I::ShieldCheck).square(18);
-                                ui.text(localized!("已儲存", "Saved")).font_medium();
+                                ui.text(localized!("已儲存", "Saved", "已保存"))
+                                    .font_medium();
                                 ui.text(&self.email).muted().text_sm().w_fill().truncate();
                             });
                         ui.request_repaint_after(Duration::from_millis(150));
                     } else if self.pending.is_some() {
-                        ui.text(localized!("正在儲存…", "Saving…")).font_medium();
+                        ui.text(localized!("正在儲存…", "Saving…", "正在保存…"))
+                            .font_medium();
                         ui.request_repaint_after(Duration::from_millis(50));
                     } else {
                         ui.text(tr(&self.error))
                             .w_fill()
                             .text_sm()
                             .text_color(t.danger);
-                        done |= ui.button(localized!("關閉", "Close")).small().clicked();
+                        done |= ui
+                            .button(localized!("關閉", "Close", "关闭"))
+                            .small()
+                            .clicked();
                     }
                 });
             if !done {
@@ -270,7 +275,7 @@ impl Bloodwarden {
                 ui.row().w_fill().items_center().gap(9).children(|ui| {
                     ui.spacer();
                     cancel = ui
-                        .button(localized!("暫時不要", "Not now"))
+                        .button(localized!("暫時不要", "Not now", "暂时不要"))
                         .ghost()
                         .clicked();
                     if new

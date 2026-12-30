@@ -2,6 +2,8 @@
 
 Run `./scripts/build.ps1 -Test` from the repository root on Windows x64. The script builds the Rust static library, verifies the pinned Blood packages, runs the native UI tests and links the application. The [build guide](../README.md#build-and-test) also covers rendering with synthetic data.
 
+The [Dracula integration notes](../docs/DRACULA.md) cover the pinned local package, input and motion rules, test results and Apple Silicon UI replay.
+
 ## Where to make changes
 
 | Area | Files |
@@ -12,6 +14,14 @@ Run `./scripts/build.ps1 -Test` from the repository root on Windows x64. The scr
 | Screen state and actions | [lib.rs](../src/lib.rs), [view.rs](../src/view.rs) and feature modules in `src` |
 | Rust view construction and virtual lists | [widgets.rs](../src/blood/widgets.rs), [controls.rs](../src/blood/controls.rs) and [scene.rs](../src/blood/scene.rs) |
 | Shared scene format and events | [model.blood](model.blood) and [runtime.rs](../src/blood/runtime.rs) |
+
+## Interface language
+
+The General settings pane offers 繁體中文, 简体中文 and English. Ctrl+K → Language shows the next language and cycles through all three. The notification icon menu reads the same setting on every open. The left-click panel uses the normal UI catalogue. The native host stores a canonical language tag in its existing per-user Language value.
+
+Blood resolves the initial preference with Dracula before the first host tick. Field 39 exposes the saved tag (or the active language after startup). Event 14 returns the canonical tag once, so existing zh-TW preferences keep working. Native app labels and formatted templates are translated before composing the scene. Only explicit interface strings are eligible. Blood uses Dracula to provide names for otherwise unlabelled controls without reading their contents.
+
+Use fixture prefixes zh-, zh-Hans- or no prefix for Traditional Chinese, Simplified Chinese or English. Run the isolated Rust locale tests with `cargo test --locked --lib i18n_ -- --include-ignored --test-threads=1`.
 
 ## Frame and input handling
 

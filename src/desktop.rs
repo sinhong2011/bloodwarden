@@ -58,6 +58,8 @@ impl Timeouts {
 #[derive(Default)]
 pub struct Desktop {
     pub settings_width: Option<u32>,
+    // Dracula resolves legacy tags (including zh-TW) before the first tick.
+    pub initial_language: Option<String>,
     pub sidebar_width: Option<u32>,
     pub(super) start: bool,
     pub time: Timeouts,
@@ -82,10 +84,10 @@ impl Desktop {
             self.keys.load(&k);
             self.time = Timeouts::load(&k);
             self.close_to_tray = k.get_value::<u32, _>("CloseToTray").unwrap_or(0) == 1;
-            lang::set(
-                k.get_value::<String, _>("Language")
-                    .is_ok_and(|s| s == "en"),
-            );
+            self.initial_language = k
+                .get_value::<String, _>("Language")
+                .ok()
+                .filter(|s| !s.is_empty() && s.len() <= 128);
         }
     }
     pub fn initialized(&self) -> bool {
@@ -106,7 +108,7 @@ impl Desktop {
     pub fn persist(&self) -> std::io::Result<()> {
         let (k, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .create_subkey(r"Software\Cwarden")?;
-        k.set_value("Language", &if lang::english() { "en" } else { "zh-TW" })?;
+        k.set_value("Language", &lang::current().tag())?;
         k.set_value("IdleMinutes", &self.time.minutes)?;
         k.set_value("ClipboardSeconds", &self.time.seconds)?;
         k.set_value("LockOnSleep", &u32::from(self.time.sleep))?;
@@ -194,7 +196,7 @@ impl Bloodwarden {
             "palette":self.palette.is_some(),
             "floating":self.floating(),
             "hotkeys":self.desktop.keys.active.map(|c|c.map(|k|k.label()).filter(|s|!s.is_empty())),
-            "language":if lang::english(){"en"}else{"zh-TW"}
+            "language":lang::current().tag()
         }).to_string()
     }
     fn dispatch(&mut self, cmd: Command, app: &mut AppControl<'_>) -> String {
@@ -291,15 +293,18 @@ impl Bloodwarden {
 }
 impl Desktop {
     pub fn preferences(&mut self, ui: &mut Ui<'_>) {
-        let mut en = lang::english();
+        let mut language = lang::current();
         let before = self.close_to_tray;
         ui.row().items_center().gap(8).w_fill().children(|ui| {
             ui.text(tr("語言")).font_medium();
             ui.spacer();
-            ui.segmented(&mut en).aria_label("Language").children(|g| {
-                g.item(false, "繁體中文");
-                g.item(true, "English");
-            });
+            ui.segmented(&mut language)
+                .aria_label(tr("語言"))
+                .children(|g| {
+                    g.item(lang::Language::Hant, "繁體中文");
+                    g.item(lang::Language::Hans, "简体中文");
+                    g.item(lang::Language::English, "English");
+                });
         });
         crate::settings::divider(ui);
         crate::settings::toggle(
@@ -309,8 +314,8 @@ impl Desktop {
             tr("隱藏視窗時仍會自動鎖定。可從系統匣選單結束程式。"),
             self.tray.is_some(),
         );
-        if en != lang::english() || before != self.close_to_tray {
-            lang::set(en);
+        if language != lang::current() || before != self.close_to_tray {
+            lang::select(language);
             if let Err(e) = self.persist() {
                 ui.toast(e.to_string());
             }
@@ -322,8 +327,8 @@ impl Desktop {
         ui.row().items_center().w_fill().gap(8).children(|ui| {
             ui.text(tr("閒置鎖定")).text_sm();
             ui.spacer();
-            let choices =
-                [1, 2, 5, 10, 15, 30, 60].map(|n| (n, lang::localized!("{} 分鐘", "{} min", n)));
+            let choices = [1, 2, 5, 10, 15, 30, 60]
+                .map(|n| (n, lang::localized!("{} 分鐘", "{} min", "{} 分钟", n)));
             ui.select(&mut self.time.minutes, &choices)
                 .w(118)
                 .aria_label(tr("閒置鎖定"));
@@ -331,7 +336,8 @@ impl Desktop {
         ui.row().items_center().w_fill().gap(8).children(|ui| {
             ui.text(tr("清除剪貼簿")).text_sm();
             ui.spacer();
-            let delays = [10, 15, 30, 60, 90].map(|n| (n, lang::localized!("{} 秒", "{} sec", n)));
+            let delays =
+                [10, 15, 30, 60, 90].map(|n| (n, lang::localized!("{} 秒", "{} sec", "{} 秒", n)));
             ui.select(&mut self.time.seconds, &delays)
                 .w(118)
                 .aria_label(tr("清除剪貼簿"));

@@ -2,9 +2,12 @@
 //! IDs and recomputing the exclusive subtree limits for the wire format.
 use super::*;
 impl Node {
+    pub(super) fn child_id(&self, key: &str) -> u64 {
+        hash((self.id, key))
+    }
     fn child(&self, key: &str, kind: u64) -> Node {
         let mut n = Node::default();
-        n.id = hash((self.id, key));
+        n.id = self.child_id(key);
         n.kind = kind;
         n.font = self.font;
         n.fg = self.fg;
@@ -63,12 +66,12 @@ impl Node {
                 let reveal = !matches!(self.tail, Some(IconName::Close));
                 let label = if reveal {
                     if self.flags & MASK != 0 {
-                        crate::lang::localized!("顯示密碼", "Show password")
+                        crate::lang::localized!("顯示密碼", "Show password", "显示密码")
                     } else {
-                        crate::lang::localized!("隱藏密碼", "Hide password")
+                        crate::lang::localized!("隱藏密碼", "Hide password", "隐藏密码")
                     }
                 } else {
-                    crate::lang::localized!("清除", "Clear")
+                    crate::lang::localized!("清除", "Clear", "清除")
                 };
                 action.id = hash((self.id, if reveal { "reveal" } else { "clear" }));
                 action.flags |= CLICK;
@@ -85,6 +88,22 @@ impl Node {
             self.border = Color(0);
             parts.push(self);
         } else {
+            if row.role == Some(Role::TreeItem)
+                && let Some(action) = &mut tail
+            {
+                // Keep the chevron independently focusable inside the selection.
+                action.flags |= CLICK;
+                action.role = Some(Role::Button);
+                action.label = if row.tail == Some(IconName::ChevronDown) {
+                    crate::lang::localized!("收合「{}」", "Collapse {}", "收合「{}」", row.label)
+                } else {
+                    crate::lang::localized!("展開「{}」", "Expand {}", "展开「{}」", row.label)
+                };
+                action.w = 26;
+                action.h = 26;
+                action.font = 12;
+                action.radius = 8;
+            }
             if !row.icon_only && !row.text.is_empty() {
                 let mut label = row.child("label", TEXT);
                 label.text = std::mem::take(&mut row.text);
@@ -164,8 +183,12 @@ impl Ui<'_> {
         if !seen.contains(&self.mem.focus) {
             self.mem.focus = 0;
         }
-        if !seen.contains(&self.mem.popup) {
+        // A trigger can stay mounted after its menu has become unavailable.
+        if self.mem.popup != 0 && !seen.contains(&hash((self.mem.popup, "popup"))) {
             self.mem.popup = 0;
+        }
+        if self.mem.popup == 0 {
+            self.mem.popup_press = None;
         }
         if self.mem.dialog != 0 && !seen.contains(&hash((self.mem.dialog, "popup"))) {
             self.mem.dialog = 0;

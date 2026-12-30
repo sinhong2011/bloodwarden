@@ -8,15 +8,19 @@ Bloodwarden is a native Windows password manager for Bitwarden, Vaultwarden and 
 
 ![Bloodwarden showing a KeePass vault with a folder sidebar, login list and GitHub account details](docs/screenshots/vault.png)
 
+**[Offline guides](docsite/README.md)** · Open `docsite/en/index.html` in the extracted Windows package. From source, run `node docsite/build.mjs` and open `dist/docsite/en/index.html`.
+
 ## Get started
 
 1. [Build the Blood desktop app](#build-and-test) from this checkout. Published versions through 0.10.1 use the earlier Cwarden interface. For a packaged Bloodwarden release, check the Windows x64 ZIP with `Get-FileHash .\Bloodwarden-Windows-x64-*.zip -Algorithm SHA256`, compare it with `SHA256SUMS.txt` and extract the entire ZIP to a dedicated folder.
 2. Launch `Bloodwarden.exe`. Choose KeePass, Bitwarden US, Bitwarden EU or a self-hosted server. Use the account menu at the bottom left to add or switch vaults.
-3. Open Settings to choose English or Traditional Chinese, set the idle timeout and configure clipboard clearing. Windows Hello quick unlock lasts for the current app session. After a restart, use your master password again.
+3. Open Settings to choose English, Traditional Chinese or Simplified Chinese, set the idle timeout and configure clipboard clearing. Windows Hello quick unlock lasts for the current app session. After a restart, use your master password again.
 
 **Upgrading from Cwarden?** Exit the old app first. Bloodwarden keeps the existing `%LOCALAPPDATA%\Cwarden` files, `HKCU\Software\Cwarden` preferences and KeePass field names. Reconnect Chrome and Edge in Settings to register the renamed executable, then reload the extension in each profile. The extension ID and `com.cwarden.bridge` host ID remain the same. Check `where.exe cw` if you moved the app, and update your SSH agent path to `\\.\pipe\Bloodwarden.SSH`.
 
-The vault, settings, command palette and approval prompts share one window. Closing a panel restores the previous view. If you opened the palette from the tray, closing it returns Bloodwarden to the tray.
+Press **Ctrl+K** or click **Find items or run commands** to open the command palette over the vault. The main window keeps its size and position. Press **Esc** or click outside the palette to dismiss it. If Bloodwarden is hidden in the tray, the palette opens on its own and dismissing it leaves the vault hidden.
+
+Open **Search filters** beside the vault search field to combine favorites, verification codes, attachments, passkeys and reused passwords. **Remove filters** keeps your search terms and folder scope.
 
 ## Work from the keyboard
 

@@ -41,11 +41,7 @@ pub fn render_fixture() -> u8 needs { Vault, ui.WindowHost } {
         if status == 1 { refresh(mut s) }
         if s.items.is_empty() { return 4u8 }
         scene.invalidate()
-        let kind = scene.step_host_with(s,mut win,draw)
-        if restore(mut s,mut scene,status == 1) {
-            scene.invalidate()
-            kind = scene.step_host_with(s,mut win,draw)
-        }
+        let kind = frame(mut s, mut scene, mut win, status == 1)
         if pass == 2 {
             let _ = win.present_offscreen(mut scene,kind,false)
         } else {

@@ -12,6 +12,11 @@ New-Item -ItemType Directory -Path $stage, $out | Out-Null
 $docs = @('README.md','README.zh-TW.md','LICENSE','NOTICE','LICENSE-APACHE','LICENSE-KEEPASS')
 Copy-Item -LiteralPath $docs -Destination $stage
 Copy-Item docs "$stage/docs" -Recurse
+node ./docsite/build.mjs "$stage/docsite"
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath "$stage/docsite/index.html" -PathType Leaf) -or
+    !(Test-Path -LiteralPath "$stage/docsite/en/index.html" -PathType Leaf)) {
+    throw 'Failed to build the offline guides'
+}
 Copy-Item target/release/Bloodwarden.exe "$stage/Bloodwarden.exe"
 Copy-Item target/release/cw.exe "$stage/cw.exe"
 Copy-Item extension "$stage/extension" -Recurse

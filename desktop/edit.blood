@@ -88,20 +88,12 @@ fn control(n: Widget) -> ui.Id {
 /// them before a line break, reveal, or navigation uses the model selection.
 fn sync_caret(mut s: State, mut scene: ui.Scene<Msg>) {
     if !s.request.is_none() { return }
-    let .Some(caret) = scene.eph.caret else { return }
-    let field = scene.focused()
-    if field.is_none() || caret.field != field { return }
-    let head = caret.at.to_u64()
-    let anchor = if scene.eph.selection is .Some(span) && span.field == field { span.anchor.to_u64() } else { head }
+    let .Some(sel) = dracula.focused_selection(scene) else { return }
     for ed in mut s.editors {
         for row in 0..ed.lines.len() {
             let path = if ed.notes { ed.path.child("${row}") } else { ed.path.child("field") }
-            if path != field { continue }
-            let sel = ed.lines[row].selection
-            if sel.anchor != anchor || sel.caret != head {
-                ed.lines[row].select(anchor,head)
-                if ed.notes { scene.invalidate() }
-            }
+            if path != sel.field { continue }
+            if sel.sync(mut ed.lines[row]) && ed.notes { scene.invalidate() }
             return
         }
     }
@@ -112,21 +104,20 @@ fn sync_caret(mut s: State, mut scene: ui.Scene<Msg>) {
 fn reveal_note_line(s: State, mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
     for ed in s.editors {
         if !ed.notes { continue }
-        let .Some(range) = scene.scroll_range_of(ed.path) else { continue }
-        if range.most <= 0.0 { continue }
-        let .Some(box) = scene.rect_of(ed.path) else { continue }
         for row in 0..ed.lines.len() {
-            if ed.path.child("${row}") != id { continue }
-            let y = scene.scroll_of(ed.path)
-            let top = row.to_f32() * NOTE_ROW
-            let end = top + NOTE_ROW - (box.h - 2.0 * NOTE_PAD)
-            let target = if top < y { top } else { std.f32.max(y,end) }
-            if std.f32.abs(target - y) < 0.5 { return false }
-            let _ = scene.eph.scroll_by(ed.path,target-y,range.most,scene.now_ns)
-            return true
+            if ed.path.child("${row}") == id {
+                return dracula.reveal_row(mut scene, ed.path, row, NOTE_ROW, NOTE_PAD)
+            }
         }
     }
     false
+}
+
+// Native labels are already localized. Never use editor contents in a name.
+fn field_label(lang: dracula.Locale, n: Widget) -> str {
+    if n.kind == NOTES { return dracula.tr(lang, "Notes", "筆記", "笔记") }
+    if n.has(PASSWORD) || n.has(REVEALED) { return dracula.tr(lang, "Password", "密碼", "密码") }
+    dracula.tr(lang, "Text", "文字", "文本")
 }
 
 fn field_view(mut v: ui.View<Msg>, s: State, n: Widget, style: ui.Style) {
@@ -201,28 +192,9 @@ fn field_view(mut v: ui.View<Msg>, s: State, n: Widget, style: ui.Style) {
 /// A revealed password is still a secret. Replace it without ever calling
 /// TextField.apply_change, which would save plaintext in its undo history.
 fn revealed_edit(mut f: ui.TextField, change: ui.FieldChange) -> bool {
-    if change.basis is .Some(rev) && rev != f.rev { return false }
-    let range = change.selection
-    let a = range.start()
-    let b = range.end()
-    if f.read_only || b > f.value.len || !f.value.is_char_boundary(a) || !f.value.is_char_boundary(b) { return false }
-    match change.operation {
-        .Select => { f.select(range.anchor,range.caret); return false }
-        .Undo => return false
-        .Redo => return false
-        .Backspace => {
-            if a == b && a == 0 { return false }
-            if a == b { a = f.value.prev_grapheme(a) }
-        }
-        .ForwardDelete => {
-            if a == b && b == f.value.len { return false }
-            if a == b { b = f.value.next_grapheme(b) }
-        }
-        .Cut => if a == b { return false }
-        .Type => {}
-        .Paste => {}
-        .Commit => {}
-    }
+    let .Some(span) = dracula.edit_span(mut f, change) else { return false }
+    let a = span.start
+    let b = span.end
     let result = std.text.Builder.new()
     result.reserve(a + change.text.len + (f.value.len - b))
     result.push_str_range(f.value,0,a)
@@ -240,30 +212,11 @@ fn revealed_edit(mut f: ui.TextField, change: ui.FieldChange) -> bool {
 /// field is three bytes, so its byte offset is exactly three times its scalar
 /// index. The inserted text is never retained in the editor or undo history.
 fn masked_edit(mut f: ui.TextField, change: ui.FieldChange) -> Option<u64> {
-    if change.basis is .Some(rev) && rev != f.rev { return .None }
-    let range = change.selection
-    if range.anchor % 3 != 0 || range.caret % 3 != 0 { return .None }
-    let a = range.start() / 3
-    let b = range.end() / 3
+    if change.selection.anchor % 3 != 0 || change.selection.caret % 3 != 0 { return .None }
+    let .Some(span) = dracula.edit_span(mut f, change) else { return .None }
+    let a = span.start / 3
+    let b = span.end / 3
     let len = f.value.len / 3
-    if a > len || b > len || f.read_only { return .None }
-    match change.operation {
-        .Select => { f.select(range.anchor, range.caret); return .None }
-        .Undo => return .None
-        .Redo => return .None
-        .Backspace => {
-            if a == b && a == 0 { return .None }
-            if a == b { a -= 1 }
-        }
-        .ForwardDelete => {
-            if a == b && b == len { return .None }
-            if a == b { b += 1 }
-        }
-        .Cut => if a == b { return .None }
-        .Type => {}
-        .Paste => {}
-        .Commit => {}
-    }
     let count = change.text.char_count()
     f.set("•".repeat(len - (b - a) + count))
     let pos = (a + count) * 3

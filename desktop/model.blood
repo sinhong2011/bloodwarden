@@ -41,6 +41,8 @@ const CONTEXT: u64 = 1024
 const CLIP: u64 = 2048
 const RIGHT: u64 = 4096
 const REVEALED: u64 = 8192
+const TREE_MOTION: u64 = 16384
+const PANE_ENTER: u64 = 32768
 const FILL: u64 = 65535
 
 struct Widget {
@@ -99,7 +101,13 @@ enum Msg {
     Ignore
 }
 
+// No preference means the app's original Traditional Chinese default.
+fn app_locale(tag: str) -> dracula.Locale {
+    if tag.is_empty() { .ZhHant } else { dracula.locale(tag) }
+}
+
 struct State {
+    lang: dracula.Locale = .ZhHant
     items: Vec<Widget> = []
     editors: Vec<Editor> = []
     layers: Vec<u64> = []
@@ -119,13 +127,7 @@ struct State {
 fn read(i: u64, field: u64) -> str needs { Vault } {
     let len = Vault.get(i, field)
     if len == 0 { return "" }
-    let bytes = std.bytes.Bytes.zeroed(len)
-    let n = {
-        let out = bytes.slice_mut(0,len)
-        Vault.text(i, field, mut out)
-    }
-    if n > len { return "" }
-    if n == len { std.bytes.Bytes.into_str(move bytes) ?? "" } else { bytes.to_str_range(0,n) ?? "" }
+    dracula.read_utf8(len, len) { mut out => Vault.text(i, field, mut out) } ?? ""
 }
 
 fn signed(value: u64) -> f32 { value.to_f32() - 10000.0 }
@@ -162,6 +164,7 @@ fn widget(i: u64, parent: ui.Id) -> Widget needs { Vault } {
 /// selection and scrolling survive insertions before the current control.
 fn refresh(mut s: State) needs { Vault } {
     let count = Vault.get(0, 0)
+    s.lang = app_locale(read(0,39))
     clear_descriptors(mut s.items)
     s.items.clear()
     s.layers.clear()
@@ -176,6 +179,7 @@ fn refresh(mut s: State) needs { Vault } {
         if n.end <= i || n.end > count { break }
         if n.kind == OVERLAY { s.layers.push(i) }
         if n.kind == INPUT || n.kind == NOTES {
+            if n.name().is_empty() { n.label = field_label(s.lang, n) }
             if !ancestors.is_empty() { s.items[ancestors[ancestors.len() - 1]].input_id = n.id }
             n.editor = s.editors.len()
             if s.focus == n.id && !n.has(DISABLED) && (n.has(PASSWORD) || n.has(REVEALED)) &&

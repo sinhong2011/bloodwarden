@@ -1,7 +1,13 @@
 // Test-only UI with synthetic credentials, no persisted preferences or IPC listeners.
 fn ui_fixture(mode: &str) -> Bloodwarden {
     let mut app = Bloodwarden::new();
-    lang::set(!mode.starts_with("zh"));
+    lang::select(if mode.starts_with("zh-Hans-") {
+        lang::Language::Hans
+    } else if mode.starts_with("zh") {
+        lang::Language::Hant
+    } else {
+        lang::Language::English
+    });
     if mode.ends_with("signin") {
         if mode.contains("keepass") {
             app.server = 4;
@@ -84,6 +90,15 @@ fn ui_fixture(mode: &str) -> Bloodwarden {
             app.browser.selected = Some(item.id);
         }
         v.items.push(item);
+    }
+    if mode.ends_with("tree") {
+        v.folders = vec![
+            ("a".into(), "Personal".into()),
+            ("b".into(), "Personal / Starter Kit".into()),
+            ("c".into(), "Work".into()),
+            ("d".into(), "Work / Drafts".into()),
+        ];
+        app.browser.page = Page::Folder("a".into());
     }
     v.index();
 

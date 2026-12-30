@@ -119,10 +119,10 @@ impl Browser {
                 }
                 Review::Merge(keep,source,fields)=>{
                     let (Some(a),Some(b))=(v.get(*keep),v.get(*source)) else{close=true;return};
-                    ui.heading(localized!("合併至「{}」","Merge into “{}”",a.name));
-                    ui.text(localized!("從「{}」選取要套用的欄位。來源會保留。附件同名時另行編號，密碼歷程只補入缺少的紀錄。","Choose fields from “{}”. The source stays intact. File conflicts are numbered and history is deduplicated.",b.name)).w_fill().muted();
+                    ui.heading(localized!("合併至「{}」","Merge into “{}”", "合并至「{}」",a.name));
+                    ui.text(localized!("從「{}」選取要套用的欄位。來源會保留。附件同名時另行編號，密碼歷程只補入缺少的紀錄。","Choose fields from “{}”. The source stays intact. File conflicts are numbered and history is deduplicated.", "从「{}」选取要套用的字段。来源会保留。附件同名时另行编号，密码历程只补入缺少的纪录。",b.name)).w_fill().muted();
                     if b.has_passkey && (b.passkeys.is_empty() || (v.local && a.has_passkey)){
-                        ui.text(localized!("無法加入通行金鑰，來源格式不支援或目標已有 KPEX 金鑰。","Passkey unavailable. Unsupported source or occupied KPEX slot.")).text_sm().muted().w_fill();
+                        ui.text(localized!("無法加入通行金鑰，來源格式不支援或目標已有 KPEX 金鑰。","Passkey unavailable. Unsupported source or occupied KPEX slot.", "无法加入通行密钥，来源格式不支援或目标已有 KPEX 密钥。")).text_sm().muted().w_fill();
                     }
                     ui.scroll().fill().gap(12).children(|ui|{
                         for (field,on) in fields.iter_mut(){
@@ -130,7 +130,7 @@ impl Browser {
                             let (name,old,new)=match *field{
                                 Field::File(n)=>{extra=file_name(a,b,n);(tr("附件"),if extra==b.attachments[n].0{""}else{b.attachments[n].0.as_str()},extra.as_str())}
                                 Field::Key(n)=>{let c=&b.passkeys[n];extra=format!("{} · {}",c.rp,c.name);(tr("通行金鑰"),"",extra.as_str())}
-                                Field::History=>{let n=history(a,b).len();extra=localized!("加入 {n} 筆","Add {n} entries");(tr("密碼歷程"),"",extra.as_str())}
+                                Field::History=>{let n=history(a,b).len();extra=localized!("加入 {n} 筆","Add {n} entries", "加入 {n} 笔");(tr("密碼歷程"),"",extra.as_str())}
                                 Field::Name=>(tr("名稱"),a.name.as_str(),b.name.as_str()),
                                 Field::Value(key)=>{
                                     let name=vault::fields(1).iter().find(|f|f.0==key).unwrap().1;
@@ -158,7 +158,7 @@ impl Browser {
                     let (_,total)=breach::coverage(v);
                     ui.heading(tr("檢查密碼洩漏"));
                     ui.separator();
-                    ui.text(localized!("使用 Have I Been Pwned 檢查目前保險庫的 {total} 筆登入資料。","Check {total} logins in this vault with Have I Been Pwned.")).w_fill();
+                    ui.text(localized!("使用 Have I Been Pwned 檢查目前保險庫的 {total} 筆登入資料。","Check {total} logins in this vault with Have I Been Pwned.", "使用 Have I Been Pwned 检查目前密码库的 {total} 笔登录信息。")).w_fill();
                     ui.text(tr("只傳送密碼 SHA-1 雜湊的前五碼，不會傳送完整雜湊、密碼、帳號或網站。服務會看到你的 IP 位址。")).w_fill();
                     ui.text(tr("查詢結果只保留在本次解鎖期間。查無紀錄不代表密碼安全。")).muted().w_fill();
                     ui.row().gap(10).children(|ui|{
@@ -190,7 +190,7 @@ impl Browser {
                     let remove:Vec<_>=choices.iter().filter_map(|(id,on)|on.then_some(*id)).collect();
                     let n=remove.len();
                     ui.row().w_fill().pr(68).gap(10).items_center().children(|ui|{
-                        ui.text(localized!("已選取 {n} 筆","Selected · {n}")).muted().text_sm();
+                        ui.text(localized!("已選取 {n} 筆","Selected · {n}", "已选取 {n} 笔")).muted().text_sm();
                         ui.spacer();
                         if ui.button(tr("取消")).ghost().clicked(){close=true;}
                         if ui.button(tr("確認移至垃圾桶")).danger().disabled(n==0||readonly).clicked(){
@@ -217,7 +217,8 @@ impl Browser {
             ui.row().w_fill().items_center().children(|ui| {
                 ui.text(localized!(
                     "檢查中   {n} / {total}",
-                    "Checking   {n} / {total}"
+                    "Checking   {n} / {total}",
+                    "检查中   {n} / {total}"
                 ))
                 .muted()
                 .text_sm();
@@ -419,7 +420,12 @@ impl Rotation {
         clip: &mut Clip,
         readonly: bool,
     ) -> Option<Change> {
-        ui.heading(localized!("更換密碼 · {}", "Change password · {}", i.name));
+        ui.heading(localized!(
+            "更換密碼 · {}",
+            "Change password · {}",
+            "更换密码 · {}",
+            i.name
+        ));
         ui.text(i.get("username")).muted().w_fill().truncate();
         ui.text(tr("先在網站更換密碼，成功後再更新這筆登入。"))
             .w_fill();
@@ -526,7 +532,8 @@ impl Import {
                         || dest.history.iter().any(|h| h.1 == *pw)),
             localized!(
                 "合併結果不完整，請保留來源並重新同步檢查。",
-                "Merge incomplete. Keep the source and sync before reviewing."
+                "Merge incomplete. Keep the source and sync before reviewing.",
+                "合并结果不完整，请保留来源并重新同步检查。"
             )
         );
         Ok(())

@@ -98,7 +98,13 @@ impl Bloodwarden {
                 ui.request_repaint();
                 return;
             }
-            ui.scroll().fill().rounded(18).bg(panel(t)).children(|ui| {
+            let form = ui
+                .scroll()
+                .pane(self.server)
+                .fill()
+                .rounded(18)
+                .bg(panel(t));
+            form.children(|ui| {
                 ui.column()
                     .w_fill()
                     .min_h(h)
@@ -333,6 +339,7 @@ impl Bloodwarden {
                                 ui.text(crate::lang::localized!(
                                     "閒置 {} 分鐘後鎖定  ·  剪貼簿保留 {} 秒",
                                     "Lock after {} min  ·  Clear clipboard after {}s",
+                                    "空闲 {} 分钟后锁定  ·  剪贴板保留 {} 秒",
                                     self.desktop.time.minutes,
                                     self.desktop.time.seconds
                                 ))
@@ -409,6 +416,13 @@ impl Bloodwarden {
                 }
                 let b = &mut app.browser;
                 ui.column()
+                    .pane((
+                        &b.page,
+                        b.draft.is_some(),
+                        b.folder.is_some(),
+                        b.cloud.is_some(),
+                        b.review.is_some(),
+                    ))
                     .fill()
                     .gap(8)
                     .p(4)
@@ -597,7 +611,7 @@ impl Bloodwarden {
                     Self::sidebar_limit(width),
                     |app, ui| {
                         ui.column().fill().gap(5).px(8).pt(8).pb(4).children(|ui| {
-                            let nav_theme = t.with_radius(12);
+                            let nav_theme = t.with_radius(8);
                             ui.with_theme(nav_theme, |ui| {
                                 ui.scroll()
                                     .fill()
@@ -715,7 +729,8 @@ impl Browser {
                     ui.icon(I::Search).square(15).text_color(t.muted_foreground);
                     ui.text(crate::lang::localized!(
                         "搜尋項目或執行命令",
-                        "Find items or run commands"
+                        "Find items or run commands",
+                        "搜索项目或执行命令"
                     ))
                     .text_sm()
                     .muted()
@@ -802,6 +817,88 @@ impl Browser {
         });
         palette
     }
+    fn search_filters(&mut self, ui: &mut Ui<'_>) -> bool {
+        use crate::lang::tr;
+        let choices: &[(&[&str], _, _)] = &[
+            (
+                &["is:favorite", "is:fav", "is:starred"],
+                "我的最愛",
+                I::Star,
+            ),
+            (
+                &["has:otp", "has:code", "has:2fa"],
+                "有動態驗證碼",
+                I::Timer,
+            ),
+            (&["has:attachment"], "有附件", I::Paperclip),
+            (&["has:passkey"], "有通行金鑰", I::Key),
+            (&["is:reused"], "重複使用的密碼", I::ShieldCheck),
+        ];
+        let matches = |part: &str, aliases: &[&str]| {
+            aliases.iter().any(|token| part.eq_ignore_ascii_case(token))
+        };
+        let known = |part: &str| choices.iter().any(|(names, _, _)| matches(part, names));
+        let filtered = self.search_parts().any(known);
+        let t = ui.theme();
+        let label = tr("搜尋篩選條件");
+        let button = ui
+            .button(label)
+            .icon(I::Filter)
+            .icon_only()
+            .small()
+            .tooltip(label);
+        let trigger = if filtered {
+            button.bg(t.selection).text_color(t.ring)
+        } else {
+            button.ghost()
+        }
+        .response();
+        let mut changed = false;
+        ui.dropdown_menu(&trigger)
+            .align(Align::End)
+            .w(236)
+            .children(|ui| {
+                for &(names, title, icon) in choices {
+                    let active = self.search_parts().any(|p| matches(p, names));
+                    let option = ui.menu_item(tr(title)).icon(icon).tooltip(names[0]);
+                    let option = if active {
+                        option.icon_end(I::Check).text_color(t.ring)
+                    } else {
+                        option
+                    };
+                    if option.clicked() {
+                        // Prefix new filters so an unfinished quoted phrase cannot absorb them.
+                        self.search = if active {
+                            self.search_parts()
+                                .filter(|p| !matches(p, names))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        } else {
+                            format!("{} {}", names[0], self.search.trim())
+                                .trim_end()
+                                .to_owned()
+                        };
+                        changed = true;
+                    }
+                }
+                if filtered {
+                    ui.menu_separator();
+                    if ui.menu_item(tr("移除篩選條件")).icon(I::Close).clicked() {
+                        self.search = self
+                            .search_parts()
+                            .filter(|p| !known(p))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        changed = true;
+                    }
+                }
+            });
+        if changed {
+            self.focus_search = true;
+            ui.request_repaint();
+        }
+        changed
+    }
     fn list(
         &mut self,
         ui: &mut Ui<'_>,
@@ -816,36 +913,32 @@ impl Browser {
             .w(if narrow { 248 } else { 300 })
             .bg(panel(t))
             .border(1, edge(t))
-            .rounded(18)
+            .rounded(12)
             .p(8)
             .h_fill()
-            .gap(12)
+            .gap(7)
             .children(|ui| {
-                let searched = ui.row().w_fill().items_center().gap(6).children(|ui| {
-                    let mut search_theme = t;
-                    search_theme.border = t.surface;
-                    search_theme.ring = t.ring.alpha(0.);
-                    search_theme.accent = t.muted;
-                    let search = ui.with_theme(search_theme, |ui| {
-                        ui.text_input(&mut self.search)
-                            .unframed()
-                            .w_fill()
-                            .icon(I::Search)
-                            .clearable()
-                            .placeholder(crate::lang::tr("搜尋  Ctrl+F"))
-                            .aria_label(crate::lang::tr("搜尋保險庫"))
-                            .tooltip(crate::lang::tr(
-                                "可使用 has:attachment、has:otp、is:favorite 或 #資料夾",
-                            ))
-                            .response()
-                    });
+                let searched = ui.row().w_fill().items_center().gap(3).children(|ui| {
+                    let search = ui
+                        .text_input(&mut self.search)
+                        .bg(strong(t))
+                        .border(1, edge(t))
+                        .w_fill()
+                        .icon(I::Search)
+                        .clearable()
+                        .placeholder(crate::lang::tr("搜尋  Ctrl+F"))
+                        .aria_label(crate::lang::tr("搜尋保險庫"))
+                        .tooltip(crate::lang::tr(
+                            "可使用 has:attachment、has:otp、is:favorite 或 #資料夾",
+                        ))
+                        .response();
                     if std::mem::take(&mut self.focus_search)
                         || ui.shortcut_pressed(Shortcut::command('f'))
                     {
                         ui.focus(&search);
                         ui.select_text(&search, 0..self.search.len());
                     }
-                    let searched = search.changed();
+                    let searched = self.search_filters(ui) || search.changed();
                     if searched {
                         self.select(None);
                     }
@@ -889,9 +982,14 @@ impl Browser {
                                 .text_sm()
                                 .w_fill()
                                 .truncate();
-                            ui.text(crate::lang::localized!("{} 筆", "{} results", items.len()))
-                                .text_sm()
-                                .muted();
+                            ui.text(crate::lang::localized!(
+                                "{} 筆",
+                                "{} results",
+                                "{} 笔",
+                                items.len()
+                            ))
+                            .text_sm()
+                            .muted();
                             small(
                                 ui,
                                 if !self.search.is_empty() {
@@ -934,13 +1032,16 @@ impl Browser {
                                 .px(9)
                                 .gap(10)
                                 .items_center()
-                                .rounded(13)
+                                .rounded(9)
                                 .bg(bg)
                                 .hover(|s| s.bg(bg.mix(t.foreground, 0.05)))
                                 .children_with_response(|ui| {
                                     tile(ui, i, 35);
                                     ui.column().w_fill().gap(3).children(|ui| {
-                                        ui.text(&i.name).w_fill().truncate();
+                                        let title = ui.text(&i.name).w_fill().truncate();
+                                        if active {
+                                            title.font_semibold().text_color(t.ring);
+                                        }
                                         ui.text(i.subtitle()).text_sm().muted().w_fill().truncate();
                                     });
                                     if self.page == Page::Audit && self.audit == Filter::All {
@@ -1004,10 +1105,10 @@ impl Browser {
     ) -> Option<Change> {
         let t = ui.theme();
         let mut change = None;
-        ui.column().fill().gap(12).pb(42).children(|ui| {
+        ui.column().pane(i.id).fill().gap(12).pb(42).children(|ui| {
             if let Some(action) = self.confirm {
                 ui.card().w_fill().gap(8).children(|ui| {
-                    ui.text(crate::lang::localized!("確定要將「{}」{}？","“{}” — {}?", i.name, action.label()))
+                    ui.text(crate::lang::localized!("確定要將「{}」{}？","“{}” — {}?", "确定要将「{}」{}？", i.name, action.label()))
                         .w_fill();
                     ui.row().gap(8).children(|ui| {
                         if ui.button(crate::lang::tr("取消")).clicked() {
@@ -1176,7 +1277,7 @@ pub(crate) fn website_row(ui: &mut Ui<'_>, clip: &mut Clip, value: &str) {
         if icon_button(
             ui,
             I::Copy,
-            &crate::lang::localized!("複製{name}", "Copy {name}"),
+            &crate::lang::localized!("複製{name}", "Copy {name}", "复制{name}"),
         ) {
             clip.copy(ui, value);
         }
@@ -1242,7 +1343,7 @@ fn data_row(
         if icon_button(
             ui,
             I::Copy,
-            &crate::lang::localized!("複製{name}", "Copy {name}"),
+            &crate::lang::localized!("複製{name}", "Copy {name}", "复制{name}"),
         ) {
             clip.copy(ui, value);
             clicked = true;
@@ -1947,6 +2048,7 @@ fn generator(
                     ui.text(crate::lang::localized!(
                         "長度　{} 個字元",
                         "Length  {} characters",
+                        "长度　{} 个字元",
                         g.size
                     ))
                     .font_semibold();
@@ -1977,7 +2079,12 @@ fn generator(
                             changed |= ui.slider(&mut g.digits, 4..=16).changed();
                         }
                         Mode::Passphrase => {
-                            ui.text(crate::lang::localized!("{} 個單字", "{} words", g.words));
+                            ui.text(crate::lang::localized!(
+                                "{} 個單字",
+                                "{} words",
+                                "{} 个单字",
+                                g.words
+                            ));
                             changed |= ui.slider(&mut g.words, 3..=20).changed();
                             changed |= ui
                                 .select(
@@ -2005,7 +2112,8 @@ fn generator(
                                 )
                                 .aria_label(crate::lang::localized!(
                                     "使用者名稱格式",
-                                    "Username format"
+                                    "Username format",
+                                    "用户名格式"
                                 ))
                                 .w_fill()
                                 .changed();
@@ -2239,6 +2347,7 @@ impl bridge::Bridge {
                             &crate::lang::localized!(
                                 "{} 秒後捨棄",
                                 "Discard in {}s",
+                                "{} 秒后舍弃",
                                 remaining.as_secs() + 1
                             ),
                         );
@@ -2260,6 +2369,7 @@ impl bridge::Bridge {
                 ui.text(crate::lang::localized!(
                     "{} 秒後取消",
                     "Cancel in {}s",
+                    "{} 秒后取消",
                     req.until
                         .saturating_duration_since(Instant::now())
                         .as_secs()
@@ -2340,6 +2450,7 @@ fn files(
                 ui.text(crate::lang::localized!(
                     "附件  {}",
                     "Attachments  {}",
+                    "附件  {}",
                     item.attachments.len()
                 ))
                 .font_semibold();
@@ -2430,12 +2541,14 @@ fn files(
                     ui.text(if local {
                         crate::lang::localized!(
                             "從目前項目移除「{name}」？歷史版本與備份仍會保留附件。",
-                            "Remove “{name}”? History and backups will retain the file."
+                            "Remove “{name}”? History and backups will retain the file.",
+                            "从目前项目移除「{name}」？历史版本与备份仍会保留附件。"
                         )
                     } else {
                         crate::lang::localized!(
                             "從伺服器永久刪除附件「{name}」？",
-                            "Permanently delete “{name}” from the server?"
+                            "Permanently delete “{name}” from the server?",
+                            "从服务器永久删除附件「{name}」？"
                         )
                     })
                     .text_sm()
@@ -2506,6 +2619,7 @@ fn passkey_dialog(
             ui.text(crate::lang::localized!(
                 "憑證網域  ·  {}",
                 "Relying party  ·  {}",
+                "凭证网域  ·  {}",
                 op.rp
             ))
             .w_fill();
@@ -2513,6 +2627,7 @@ fn passkey_dialog(
                 ui.text(crate::lang::localized!(
                     "帳號  ·  {}",
                     "Account  ·  {}",
+                    "账号  ·  {}",
                     op.username
                 ))
                 .w_fill();
@@ -2568,6 +2683,7 @@ fn passkey_dialog(
                 &crate::lang::localized!(
                     "請核對網址及帳號。{} 秒後逾時",
                     "Verify the site and account. Expires in {}s",
+                    "请核对网址及账号。{} 秒后逾时",
                     remaining.as_secs() + 1
                 ),
             );

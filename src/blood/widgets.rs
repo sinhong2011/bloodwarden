@@ -155,7 +155,7 @@ impl<'a> Ui<'a> {
             .hover(|s| s.bg(t.ring.alpha(0.35)));
         let n = w.n();
         n.flags |= DRAG;
-        n.label = crate::lang::localized!("調整側欄寬度", "Resize sidebar");
+        n.label = crate::lang::localized!("調整側欄寬度", "Resize sidebar", "调整侧栏宽度");
         let id = n.id;
         self.input
             .drag
@@ -372,6 +372,14 @@ impl<'a> Widget<'_, 'a> {
     }
     fn flag(mut self, f: u64) -> Self {
         self.n().flags |= f;
+        self
+    }
+    // Only a navigation change remounts the pane. Repaints, typing, timers
+    // and a new selection in the list keep their control identities.
+    pub fn pane(mut self, route: impl Hash) -> Self {
+        let n = self.n();
+        n.id = hash((n.id, route));
+        n.flags |= PANE_ENTER;
         self
     }
     pub fn items_center(self) -> Self {

@@ -130,13 +130,18 @@ impl Developer {
             return None;
         }
         Some(if !self.prefs.ssh {
-            crate::lang::localized!("已停用 · {} 把金鑰", "Off · {} keys", count)
+            crate::lang::localized!(
+                "已停用 · {} 把金鑰",
+                "Off · {} keys",
+                "已禁用 · {} 把密钥",
+                count
+            )
         } else if self.agent_error {
-            crate::lang::localized!("無法啟動", "Unavailable")
+            crate::lang::localized!("無法啟動", "Unavailable", "无法启动")
         } else if self.agent.is_none() {
-            crate::lang::localized!("啟動中", "Starting")
+            crate::lang::localized!("啟動中", "Starting", "启动中")
         } else {
-            crate::lang::localized!("{} 把金鑰可用", "{} keys ready", count)
+            crate::lang::localized!("{} 把金鑰可用", "{} keys ready", "{} 把密钥可用", count)
         })
     }
     pub fn clear(&mut self) {

@@ -6,18 +6,19 @@ fn qa_frame(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window) needs { 
     for _ in 0u64..3u64 {
         let status = Vault.tick(Vault.get(0,33), Vault.get(0,34), Vault.get(0,22))
         if status == 1 { refresh(mut s); scene.invalidate() }
-        let _ = scene.step_host_with(s,mut win,draw)
-        if restore(mut s,mut scene,status == 1) {
-            scene.invalidate()
-            let _ = scene.step_host_with(s,mut win,draw)
-        }
+        // A surface switch clears descriptors for one tick. As in main(),
+        // presenting it would clear focus before the parent can restore it.
+        if s.items.is_empty() { continue }
+        let _ = frame(mut s, mut scene, mut win, status == 1)
         observe(mut s,mut scene,true)
     }
 }
 
 fn qa_input(mut s: State, mut scene: ui.Scene<Msg>, ev: ui.Input) needs { Vault } {
+    let pressed = scene.pressed()
     scene.input_with(mut s,ev,draw,
         |mut state, move msg, move cmds| on(mut state,move msg,move cmds))
+    popup_pointer(s,scene,pressed)
     sync_caret(mut s,mut scene)
 }
 
@@ -28,11 +29,11 @@ fn qa_has(s: State, label: str) -> bool {
     false
 }
 
-fn qa_click(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window, label: str) -> bool needs { Vault, ui.WindowHost } {
+fn qa_click(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window, label: str, covered: bool = false) -> bool needs { Vault, ui.WindowHost } {
     let x = -1.0f32
     let y = -1.0f32
     for n in s.items {
-        if n.has(DISABLED) || (n.label != label && n.text != label) { continue }
+        if (!covered && n.has(DISABLED)) || (n.label != label && n.text != label) { continue }
         if scene.rect_of(n.path) is .Some(r) && r.w > 0.0 && r.h > 0.0 {
             x = r.x + r.w * 0.5
             y = r.y + r.h * 0.5
@@ -52,6 +53,42 @@ fn qa_chord(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window, code: u6
     qa_frame(mut s,mut scene,mut win)
 }
 
+/// Check the mounted foreground editor and its own results. The same item
+/// names also occur in the vault list underneath the palette.
+fn qa_palette(s: State, scene: ui.Scene<Msg>, query: str) -> bool {
+    let active = Option<u64>.None
+    for index in s.layers {
+        if s.items[index].backdrop != 0 { active = .Some(index) }
+    }
+    let .Some(front) = active else { return false }
+    let panel = s.items[front]
+    let .Some(box) = scene.rect_of(panel.path) else { return false }
+    if box.x <= 0.0 || box.y <= 0.0 || box.w <= 0.0 || box.h <= 0.0 { return false }
+    if std.f32.abs(2.0*box.x + box.w - scene.slab.v.vw) > 2.0 ||
+        box.y + box.h > scene.slab.v.vh { return false }
+    let vault = false
+    for i in 0..front {
+        let n = s.items[i]
+        if n.text == "Favorites" && scene.rect_of(n.path) is .Some(r) &&
+            r.w > 0.0 && r.h > 0.0 && r.x + r.w * 0.5 < box.x { vault = true }
+    }
+    let focused = false
+    let result = query.is_empty()
+    for i in front+1..panel.end {
+        let n = s.items[i]
+        if n.kind == INPUT && n.name() == "Command palette" && scene.focused() == control(n) {
+            focused = s.editors[n.editor].lines[0].value == query
+        }
+        if n.kind == LABEL && n.text == query { result = true }
+    }
+    vault && focused && result
+}
+
+fn qa_palette_closed(s: State) -> bool {
+    !s.layers.any(|i| s.items[i].backdrop != 0) && !qa_has(s,"Command palette") &&
+        qa_has(s,"All items") && qa_has(s,"14 results")
+}
+
 fn exercise(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window) -> u8 needs { Vault, ui.WindowHost } {
     // Exit codes are stable locations for the smoke-test runner.
     qa_frame(mut s,mut scene,mut win)
@@ -67,6 +104,22 @@ fn exercise(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window) -> u8 ne
     qa_frame(mut s,mut scene,mut win)
     if !qa_has(s,"3 results") { return 17u8 }
     if !qa_click(mut s,mut scene,mut win,"Clear") || !qa_has(s,"14 results") { return 18u8 }
+
+    // A repeat press dismisses. A different menu trigger opens on that
+    // press, while a plain action behind the backdrop stays untouched.
+    if !qa_click(mut s,mut scene,mut win,"Search filters") || !qa_has(s,"Has verification code") { return 58u8 }
+    if !qa_click(mut s,mut scene,mut win,"Search filters",true) || qa_has(s,"Has verification code") { return 59u8 }
+    if !qa_click(mut s,mut scene,mut win,"Search filters") || !qa_has(s,"Has verification code") { return 60u8 }
+    if !qa_click(mut s,mut scene,mut win,"New item",true) ||
+        qa_has(s,"Has verification code") || !qa_has(s,"New Secure Note") { return 61u8 }
+    if !qa_click(mut s,mut scene,mut win,"Notifications",true) ||
+        qa_has(s,"New Secure Note") || !qa_has(s,"Nothing waiting.") { return 65u8 }
+    if !qa_click(mut s,mut scene,mut win,"Reverse order",true) ||
+        qa_has(s,"Nothing waiting.") || !qa_has(s,"Z – A") { return 62u8 }
+    if !qa_click(mut s,mut scene,mut win,"Search filters") ||
+        !qa_click(mut s,mut scene,mut win,"Has verification code") ||
+        qa_has(s,"Has verification code") || !qa_has(s,"3 results") { return 63u8 }
+    if !qa_click(mut s,mut scene,mut win,"Clear") || !qa_has(s,"14 results") { return 64u8 }
 
     if !qa_click(mut s,mut scene,mut win,"New item") || !qa_has(s,"New Secure Note") { return 20u8 }
     if !qa_click(mut s,mut scene,mut win,"New Secure Note") || !qa_has(s,"Save") { return 21u8 }
@@ -106,13 +159,39 @@ fn exercise(mut s: State, mut scene: ui.Scene<Msg>, mut win: ui.Window) -> u8 ne
     if !qa_click(mut s,mut scene,mut win,"Developer") || !qa_has(s,"Install cw") { return 41u8 }
     if !qa_click(mut s,mut scene,mut win,"About") || !qa_has(s,"Source code") { return 42u8 }
     if !qa_click(mut s,mut scene,mut win,"Close settings") || !qa_has(s,"All items") { return 43u8 }
+    // Dismissing a temporary palette must restore the very same search field.
+    qa_chord(mut s,mut scene,mut win,102,1)
+    let search = scene.focused()
+    if search.is_none() { return 54u8 }
+    // Deliberately commit before the first animation tick.
+    scene.prefer(.Full)
     qa_chord(mut s,mut scene,mut win,107,1)
-    if !qa_has(s,"Command palette") { return 44u8 }
+    if !qa_palette(s,scene,"") { return 44u8 }
     qa_input(mut s,mut scene,.Commit {text:"GitHub"})
     qa_frame(mut s,mut scene,mut win)
-    if !qa_has(s,"GitHub") { return 45u8 }
+    if !qa_palette(s,scene,"GitHub") { return 45u8 }
+    qa_chord(mut s,mut scene,mut win,0xf703,0)
+    if qa_has(s,"Command palette") { return 55u8 }
+    qa_chord(mut s,mut scene,mut win,0xf702,0)
+    if !qa_palette(s,scene,"GitHub") { return 56u8 }
+    qa_input(mut s,mut scene,.Key {key:.Escape})
     qa_chord(mut s,mut scene,mut win,27,0)
-    if !qa_has(s,"All items") { return 46u8 }
+    if !qa_palette_closed(s) { return 46u8 }
+    if scene.focused() != search { return 57u8 }
+    scene.prefer(.Instant)
+
+    if !qa_click(mut s,mut scene,mut win,"Find items or run commands") || !qa_palette(s,scene,"") { return 49u8 }
+    // Hit the covered sidebar. The scrim should close without applying the
+    // three-item Favorites filter or activating a palette result.
+    if !qa_click(mut s,mut scene,mut win,"Favorites",true) || !qa_palette_closed(s) { return 50u8 }
+    if !qa_click(mut s,mut scene,mut win,"Find items or run commands") || !qa_palette(s,scene,"") { return 51u8 }
+    qa_input(mut s,mut scene,.Commit {text:"GitLab"})
+    qa_frame(mut s,mut scene,mut win)
+    if !qa_palette(s,scene,"GitLab") { return 52u8 }
+    qa_input(mut s,mut scene,.Key {key:.Enter})
+    qa_chord(mut s,mut scene,mut win,13,0)
+    if !qa_palette_closed(s) || !qa_has(s,"gitlab.com") { return 53u8 }
+
     qa_chord(mut s,mut scene,mut win,108,1)
     if qa_has(s,"GitHub") || !qa_has(s,"Master password") { return 47u8 }
     qa_input(mut s,mut scene,.Commit { text:"例🌱" })

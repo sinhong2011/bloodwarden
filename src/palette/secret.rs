@@ -34,12 +34,12 @@ impl Generated {
     pub fn row(&self) -> Row {
         let (title, detail) = match self.spec {
             Spec::Password(n) => (
-                crate::lang::localized!("產生密碼", "Generate password"),
-                crate::lang::localized!("{} 字元", "{} characters", n),
+                crate::lang::localized!("產生密碼", "Generate password", "产生密码"),
+                crate::lang::localized!("{} 字元", "{} characters", "{} 字元", n),
             ),
             Spec::Phrase(n) => (
-                crate::lang::localized!("產生通關片語", "Generate passphrase"),
-                crate::lang::localized!("{} 個單字", "{} words", n),
+                crate::lang::localized!("產生通關片語", "Generate passphrase", "产生密码短语"),
+                crate::lang::localized!("{} 個單字", "{} words", "{} 个单字", n),
             ),
         };
         Row {

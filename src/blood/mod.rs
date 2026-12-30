@@ -244,6 +244,8 @@ const DRAG: u64 = 256;
 const MONO: u64 = 512;
 const CONTEXT: u64 = 1024;
 const TRUNCATE: u64 = 2048;
+const TREE_MOTION: u64 = 16384;
+const PANE_ENTER: u64 = 32768;
 
 #[derive(Default)]
 struct Node {
@@ -272,6 +274,7 @@ struct Node {
     icon_only: bool,
     changed: bool,
     drag_window: bool,
+    menu_trigger: bool,
     x: i32,
     y: i32,
     value: u64,
@@ -305,6 +308,7 @@ struct Memory {
     focus: u64,
     hover: u64,
     popup: u64,
+    popup_press: Option<controls::PopupPress>,
     dialog: u64,
     toast: Option<(Instant, String, Color)>,
     seen: HashSet<u64>,
