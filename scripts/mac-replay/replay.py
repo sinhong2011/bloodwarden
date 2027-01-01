@@ -2,7 +2,7 @@
 
 Run "python replay.py export OUT [--baseline COMMIT]" at the Windows repo
 root in an x64 VS developer shell. Transfer OUT to a Mac, cd there, then run
-"python3 replay.py verify". Requires Python 3.10+, Blood 0.0.26 and Xcode CLT.
+"python3 replay.py verify". Requires Python 3.10+, Blood 0.0.30 and Xcode CLT.
 The optional baseline uses the exact same synthetic scene files as the candidate.
 """
 import argparse
@@ -77,7 +77,10 @@ def compile_exporter(work):
     if b"BLOODWARDEN_UI_FIXTURE" not in lib.read_bytes():
         raise RuntimeError("Refusing to link a non-fixture host")
     manifest = Path("desktop/package.blood").read_text("utf8")
-    libs = re.findall(r'"(\w+)"', manifest.split("windows: Link")[1].split("]")[0])
+    windows = re.search(r'\btarget:\s*"windows"[^}]*?\blibs:\s*\[([^]]+)\]', manifest)
+    if not windows:
+        raise RuntimeError("Missing Windows link libraries in desktop/package.blood")
+    libs = re.findall(r'"(\w+)"', windows[1])
     subprocess.run(["clang-cl", "/nologo", "/MD", "/O2", "/DBW_FIXTURE_EXPORT",
                     HERE/"scene.c", "/Fe:export.exe", lib, "/link", *(s+".lib" for s in libs)],
                    cwd=work, check=True)
@@ -111,12 +114,12 @@ def export(out, baseline):
         archive = subprocess.check_output(["git", "archive", "--format=zip", ref+":desktop"])
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
             z.extractall(out/"before", [name for name in z.namelist()
-                         if name.endswith((".blood",".ico",".lock"))])
+                         if name.endswith((".blood",".ico",".lock",".c")) or name == "pkg/dracula/LICENSE"])
     for folder in ("", "pkg/dracula"):
         dest = out/"after"/folder
         dest.mkdir(parents=True, exist_ok=True)
         for file in (Path("desktop")/folder).iterdir():
-            if file.suffix in {".blood", ".ico", ".lock"} and file.is_file():
+            if file.is_file() and (file.suffix in {".blood", ".ico", ".lock", ".c"} or file.name == "LICENSE"):
                 shutil.copyfile(file, dest/file.name)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()

@@ -193,7 +193,9 @@ Bloodwarden 是 Windows x64 原生密碼管理器。[Blood 桌面介面](desktop
 
 ## 建置與驗證
 
-需要 PowerShell 7、Rust 1.93.0 MSVC、Visual Studio C++ Build Tools、Windows SDK、Clang 和 Git。若 PATH 中找不到 [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)，建置腳本會下載官方 Windows 編譯器，核對 SHA-256 後存放於 `target/tools`。也可設定 `$env:BLOOD_EXE` 為已安裝的 0.0.26 版 `blood.exe` 完整路徑。擴充套件測試使用 Node.js 24。
+專案已內含 [Dracula 0.6.0 介面核心](docs/DRACULA.md)，建置時無須另外安裝 Dracula。
+
+需要 PowerShell 7、Rust 1.93.0 MSVC、Visual Studio C++ Build Tools、Windows SDK、Clang 和 Git。若 PATH 中找不到 [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30)，建置腳本會下載官方 Windows 編譯器，核對 SHA-256 後存放於 `target/tools`。也可設定 `$env:BLOOD_EXE` 為已安裝的 0.0.30 版 `blood.exe` 完整路徑。擴充套件測試使用 Node.js 24。
 
 執行 `./scripts/build.ps1`，先以 Cargo 建置 Rust 靜態函式庫與 CLI，再由 Blood 連結桌面程式。首次建置會下載 `desktop/package.lock` 指定的套件。輸出為 `target/release/Bloodwarden.exe` 和 `target/release/cw.exe`。加上 `-Test` 會在連結前檢查 Blood 程式並執行原生測試。
 

@@ -11,7 +11,7 @@ cd bloodwarden
 ./scripts/build.ps1 -Test
 ```
 
-The build looks for Blood 0.0.26 on PATH. If it cannot find that version, it uses a verified copy in `target/tools`, downloading it if needed. To choose an existing installation, set `$env:BLOOD_EXE` to the full path of its `blood.exe`.
+The build looks for Blood 0.0.30 on PATH. If it cannot find that version, it uses a verified copy in `target/tools`, downloading it if needed. To choose an existing installation, set `$env:BLOOD_EXE` to the full path of its `blood.exe`.
 
 ## Launch the app
 

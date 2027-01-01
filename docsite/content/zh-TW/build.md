@@ -11,7 +11,7 @@ cd bloodwarden
 ./scripts/build.ps1 -Test
 ```
 
-建置腳本會在 PATH 中尋找 Blood 0.0.26。若找不到符合版本的編譯器，會改用 `target/tools` 下經過驗證的副本，必要時自動下載。若要指定已安裝的版本，請將 `$env:BLOOD_EXE` 設為該版 `blood.exe` 的完整路徑。
+建置腳本會在 PATH 中尋找 Blood 0.0.30。若找不到符合版本的編譯器，會改用 `target/tools` 下經過驗證的副本，必要時自動下載。若要指定已安裝的版本，請將 `$env:BLOOD_EXE` 設為該版 `blood.exe` 的完整路徑。
 
 ## 啟動程式
 

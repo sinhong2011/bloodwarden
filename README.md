@@ -81,7 +81,9 @@ The SSH agent supports Ed25519 and RSA keys in unencrypted OpenSSH format stored
 
 ## Build and test
 
-Use Windows x64, PowerShell 7, Visual Studio C++ Build Tools with the Windows SDK, Clang, Git and Rust 1.93.0 (MSVC). Node.js 24 runs the extension tests. If [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) is missing or a different version is on PATH, the build script downloads the official Windows compiler, verifies its SHA-256 checksum and caches it under `target/tools`. Set `$env:BLOOD_EXE` to select an existing 0.0.26 installation.
+The [Dracula 0.6.0 UI core](docs/DRACULA.md) is included in the repository. No separate Dracula installation is required.
+
+Use Windows x64, PowerShell 7, Visual Studio C++ Build Tools with the Windows SDK, Clang, Git and Rust 1.93.0 (MSVC). Node.js 24 runs the extension tests. If [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30) is missing or a different version is on PATH, the build script downloads the official Windows compiler, verifies its SHA-256 checksum and caches it under `target/tools`. Set `$env:BLOOD_EXE` to select an existing 0.0.30 installation.
 
 Run `./scripts/build.ps1` to build `target/release/Bloodwarden.exe` and `target/release/cw.exe`. Cargo builds the Rust vault library and CLI. Blood links the library into the native desktop app. The first build fetches the packages pinned in `desktop/package.lock`.
 

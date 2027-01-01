@@ -15,10 +15,15 @@ Bitwarden SDK, bitwarden-crypto 4.0.0
 https://github.com/bitwarden/sdk-internal
 Copyright Bitwarden Inc., used under GPL-3.0-only.
 
-Blood 0.0.26, native user interface and runtime
-https://github.com/anomalyco/blood/tree/v0.0.26
+Blood 0.0.30, native user interface and runtime
+https://github.com/anomalyco/blood/tree/v0.0.30
 Copyright (c) 2026 Anomaly, MIT License.
 See docs/licenses/blood/ for the license, Unicode license and third-party notices.
+
+Dracula 0.6.0, native UI components and event loop
+https://github.com/sinhong2011/dracula/tree/v0.6.0
+Copyright (c) 2026 sinhong2011, MIT License.
+See desktop/pkg/dracula/LICENSE in the source or LICENSE-DRACULA in the Windows archive.
 
 The Day and Night colors follow Winc's winc-theme/src/winc.rs at the revision above.
 The V2 cryptography fixtures in tests/fixtures/*.json are public SDK test data

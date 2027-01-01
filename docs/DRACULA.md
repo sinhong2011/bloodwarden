@@ -1,6 +1,6 @@
 # Bloodwarden and Dracula
 
-Bloodwarden builds with Blood 0.0.26. Its [workspace](../desktop/workspace.blood) includes a local copy of the [Dracula core](../desktop/pkg/dracula). The [file hashes](../desktop/dracula.lock) pin this copy. A separate checkout of Dracula is only needed to update the package.
+Bloodwarden builds with Blood 0.0.30. Its [workspace](../desktop/workspace.blood) includes the [Dracula 0.6.0 core](../desktop/pkg/dracula). The [file hashes](../desktop/dracula.lock) pin this copy. Building from source needs no separate checkout or installation of Dracula.
 
 ## What changed
 
@@ -25,7 +25,16 @@ The baseline is commit `223b5d6`. Counts include comments and blank lines in the
 
 The initial reduction was 154 lines (14.6%). The final reduction was 140 lines (13.3%). Excluding blank lines and full-line comments gives 956, 807 and 821 lines respectively. These are changes in app-owned source size. They exclude the Rust host, tests, fixtures, manifests and the vendored framework. The reusable core grew from 665 to 933 production lines compared with the earlier MimoTrip snapshot. A single checkout including the shared code grew overall.
 
-## Verification
+## Dracula 0.6.0 verification
+
+Blood 0.0.30 verified the same 12 locked dependencies on both machines. The workspace passed the frozen check and lint on Windows x64 and Apple M1 Pro.
+
+- Windows passed 217 native tests and skipped one macOS-only Core Text test. The isolated Rust UI fixture passed all four interaction scenarios in both themes at 1190×800 and 960×640.
+- The M1 Pro built the original Blood sources for arm64 with the [synthetic scene host](../scripts/mac-replay/scene.c). All 217 applicable native tests passed. Blood skipped one Windows-only DirectWrite font test. The SF Symbols replay built both entry points and captured 31 fixture scenes and one main-loop frame.
+
+The Mac host replays immutable Windows fixtures. It does not port the Windows Rust backend, connect to a real vault, or validate browser integration or clipboard operations.
+
+## Original migration results
 
 Before visual changes, 22 paired Windows captures matched the baseline exactly. Dynamic OTP countdowns were compared in the same second. Apple Silicon replay matched all 24 original fixture images and the main-loop image. A redo test used Ctrl+Y on both platforms. It now uses the platform command modifier with Shift+Z. The deliberate navigation and motion changes were checked separately.
 
@@ -37,8 +46,6 @@ Before visual changes, 22 paired Windows captures matched the baseline exactly. 
 | Apple M1 Pro | All 49 native tests passed. The renderer produced 27 synthetic scenes and one main-loop capture. The latter completed three host ticks and reported 302 bounds. |
 | Standalone Dracula | Windows passed 33 tests. The Mac passed 32 and skipped one Windows-only tray test. |
 
-The Apple Silicon test runs the Blood UI and Metal renderer against immutable synthetic scenes exported by the Windows fixture. The replay adapter uses SF Symbols for Windows-only glyphs in a temporary build. Windows-specific Rust services, the live vault, browser integration and OS clipboard operations were outside the Mac run. The replay cannot validate a full macOS app.
-
 ## Reproduce
 
 From the Bloodwarden root on Windows x64, use the existing build and offscreen interaction tools.
@@ -48,10 +55,10 @@ From the Bloodwarden root on Windows x64, use the existing build and offscreen i
 ./scripts/build.ps1 -Screens -Test
 ```
 
-To refresh the local framework in the standard sibling layout, run the following command from the Dracula root. Review the package and lock changes, then repeat the app tests.
+To refresh the local framework, run the [Dracula 0.6.0 CLI](https://github.com/sinhong2011/dracula/releases/tag/v0.6.0) from the Bloodwarden root. Review the package and lock changes, then repeat the app tests.
 
 ```powershell
-./dracula.ps1 sync ../desktop/bloodwarden/desktop
+dracula update --project desktop
 ```
 
 For Apple Silicon, use the [replay tool](../scripts/mac-replay/replay.py) with Python 3.10 or newer. In an x64 Visual Studio developer PowerShell at the Bloodwarden root, export to a fresh directory. The exporter builds an isolated `ui-fixture` library, checks its marker and requires the synthetic startup token.
@@ -60,7 +67,7 @@ For Apple Silicon, use the [replay tool](../scripts/mac-replay/replay.py) with P
 python scripts/mac-replay/replay.py export .build/mac-ui
 ```
 
-Copy the contents of that directory to an empty scratch directory on the Mac. With Xcode Command Line Tools and Blood 0.0.26 on PATH, run the following command there.
+Copy the contents of that directory to an empty scratch directory on the Mac. With Xcode Command Line Tools and Blood 0.0.30 on PATH, run the following command there.
 
 ```sh
 python3 replay.py verify

@@ -16,7 +16,7 @@ $fixture = if ($AutotypeFixture) { 'autotype-fixture' } elseif ($UiFixture -or $
 $exe = if ($Screens) { 'render-fixture.exe' } elseif ($fixture) { "$fixture.exe" } else { 'Bloodwarden.exe' }
 
 function Resolve-BloodCompiler {
-    $required = '0.0.26'
+    $required = '0.0.30'
     $candidate = Get-Command -Name ($BloodPath ? $BloodPath : 'blood.exe') -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     if ($candidate) {
@@ -36,7 +36,7 @@ function Resolve-BloodCompiler {
         Write-Host "Downloading Blood $required to $dir"
         try {
             Invoke-WebRequest -Uri $url -OutFile $archive
-            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb') {
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec') {
                 throw 'Unexpected Blood download checksum.'
             }
             [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dir)
@@ -44,7 +44,7 @@ function Resolve-BloodCompiler {
             if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
         }
     }
-    if ((Get-FileHash -LiteralPath $compiler).Hash -ne '580804f535ec219689eb722b37f3d7e0c6d2265040b2dc7744290341782568a4') {
+    if ((Get-FileHash -LiteralPath $compiler).Hash -ne 'b140ce823490fffd26022b20d885490147b599a667d5eb3be40050dd8a7fad71') {
         throw "Unexpected Blood compiler checksum in $dir."
     }
     return $compiler
